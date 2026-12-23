@@ -12,11 +12,13 @@ A machine learning system for predicting Premier League match outcomes, featurin
 
 ## FPL Predictor (`/fpl`)
 
-Its own section of the site: My team, Planner, Captains, Players (with comparison), Fixtures, Squad builder, Prices and news, Mini-leagues and Accuracy.
+Its own section of the site: My team, Planner (with a squad builder), Players (with comparison, captain picks, and prices and injuries), Fixtures, Mini-leagues and Accuracy.
+
+My team starts from the line-up last picked on FPL and can be edited: swap, captain, bench order, transfers (with the prices paid) and chips left. Edits stay in the browser and clear at each deadline.
 
 - **Projections** (`backend/app/fpl/projections.py`): expected points for each player over the next five gameweeks, built from playing time, goals, assists, clean sheets, saves, defensive actions, bonus and cards. Goals and clean sheets come from the match model above. Injuries, suspensions and return dates come from FPL.
 - **Your team** (`team.py`): rebuilds a squad, selling prices, bank, free transfers and chips from a public team ID. FPL hides transfers until the deadline, so the page lets you add ones you've already made.
-- **Advice** (`planner.py`, `optimizer.py`, `advice.py`): a solver plans transfers over five gameweeks, including when to save them, then picks captain, bench and chips. Mini-league mode tilts player values by up to 10% based on what nearby rivals own.
+- **Advice** (`planner.py`, `optimizer.py`, `advice.py`): a solver plans transfers over five gameweeks, including when to save them, then picks captain, bench and chips. A set of chips about to expire is always scheduled before it is lost, and transfers are planned around it. Mini-league mode tilts player values by up to 10% based on what nearby rivals own.
 - **Accuracy** (`evaluate.py`): replays the season using only earlier data. Settings were tuned on 2025/26 and checked on 2026/27.
 - **Endpoints:** `GET /api/fpl/overview`, `GET /api/fpl/player/{id}`, `GET /api/fpl/accuracy`, `POST /api/fpl/advice`, `POST /api/fpl/squad`.
 - **Each summer:** rebuild last season's player totals with `python -m backend.scripts.fpl_backtest priors --season 2026-27`, and add any newly promoted club to `TEAM_NAMES` in `projections.py`.

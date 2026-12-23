@@ -13,7 +13,7 @@ from .optimizer import BENCH_WEIGHT, CLUB_LIMIT, DISCOUNT, KEEPER_SUB_CHANCE, SQ
 
 MAX_FREE = 5
 MAX_WEEKLY = 5
-PLAN_SECONDS = 15
+PLAN_SECONDS = 35      # the free server is slow; the best plan found so far is used if time runs out
 
 
 @dataclass
@@ -24,6 +24,7 @@ class PlanWeek:
     bank: float
     free_before: int
     hits: int
+    chip: str | None = None
 
 
 def plan_transfers(
@@ -38,13 +39,20 @@ def plan_transfers(
     free: int,
     hit_price: float,
     free_value: float,
-    per_pos: int = 7,
+    per_pos: int = 6,
     seconds: float = PLAN_SECONDS,
+    free_hit: dict[int, float] | None = None,
+    wildcard: tuple[int, ...] = (),
+    use_chips: int = 0,
 ) -> list[PlanWeek] | None:
     """Best sequence of transfers over the gameweeks in ``value`` ([player, gameweek]).
 
     Prices are held at today's level. ``hit_price`` is what a paid transfer must earn back and
     ``free_value`` is the worth of each free transfer still banked at the end.
+
+    ``free_hit`` gives the points a Free Hit squad would score in each week it may be played, and
+    ``wildcard`` the weeks a Wildcard may be played. Exactly ``use_chips`` of the two are used. Both
+    leave the number of banked free transfers unchanged.
     """
     ids = candidates(value, buy, pos, allowed, owned, per_pos)
     n, t = len(ids), value.shape[1]
@@ -60,7 +68,10 @@ def plan_transfers(
 
     h0 = 5 * n * t
     f0 = h0 + t                       # f[g] is the number of free transfers before week g; f[t] is what is left
-    size = f0 + t + 1
+    z0 = f0 + t + 1                   # Free Hit played in week g
+    w0 = z0 + t                       # Wildcard played in week g
+    size = w0 + t
+    free_hit = free_hit or {}
     obj = np.zeros(size)
     for g in range(t):
         obj[at(0, g)] = -bench * v[:, g]
@@ -68,6 +79,8 @@ def plan_transfers(
         obj[at(2, g)] = -v[:, g]
         obj[at(3, g)] = 1e-3          # never churn players for nothing
         obj[h0 + g] = hit_price * weight[g]
+        # The Free Hit squad scores instead of this one, so take back this squad's bench credit too.
+        obj[z0 + g] = float((bench * v[:, g])[mine].sum()) - weight[g] * free_hit.get(g, 0.0)
     obj[f0 + t] = -free_value
 
     rows, cols, vals, lo, hi = [], [], [], [], []
@@ -108,19 +121,30 @@ def plan_transfers(
             add_each([(x, 1), (at(0, g - 1), -1), (a, -1), (b, 1)], 0.0, 0.0)
         add_each([(y, 1), (x, -1)], -np.inf, 0.0)
         add_each([(c, 1), (y, -1)], -np.inf, 0.0)
-        add(y, 1, 11, 11)
-        add(c, 1, 1, 1)
+        z, w = z0 + g, w0 + g
+        add(np.append(y, z), np.append(np.ones(n), 11), 11, 11)
+        add(np.append(c, z), 1, 1, 1)
         for p, (low, high) in FORMATION.items():
-            add(y[pos[ids] == p], 1, low, high)
+            ys = y[pos[ids] == p]
+            add(np.append(ys, z), np.append(np.ones(len(ys)), low), low, high)
         # Money: everything spent so far must be covered by the bank plus everything sold so far.
         add(np.concatenate([at(3, k) for k in range(g + 1)] + [at(4, k) for k in range(g + 1)]),
             np.concatenate([np.tile(buy[ids], g + 1), np.tile(-income, g + 1)]), -np.inf, bank + 1e-6)
         # Free transfers: hits cover any shortfall, then one is added up to the cap.
-        add(np.concatenate([a, [h0 + g, f0 + g]]), np.concatenate([np.ones(n), [-1, -1]]), -np.inf, 0)
-        add(np.concatenate([a, [h0 + g, f0 + g, f0 + g + 1]]), np.concatenate([np.ones(n), [-1, -1, 1]]), -np.inf, 1)
-        add(a, 1, 0, MAX_WEEKLY)
+        add(np.concatenate([a, [h0 + g, f0 + g, w]]), np.concatenate([np.ones(n), [-1, -1, -15]]), -np.inf, 0)
+        add(np.concatenate([a, [h0 + g, f0 + g, f0 + g + 1, w]]), np.concatenate([np.ones(n), [-1, -1, 1, -15]]), -np.inf, 1)
+        add(np.array([f0 + g + 1, f0 + g, z, w]), np.array([1, -1, 1, 1]), -np.inf, 1)
+        add(np.concatenate([a, [z, w]]), np.concatenate([np.ones(n), [MAX_WEEKLY, MAX_WEEKLY - 15]]), -np.inf, MAX_WEEKLY)
+        add(np.array([z, w]), 1, 0, 1)
+
+    add(np.arange(z0, z0 + t), 1, 0, 1)
+    add(np.arange(w0, w0 + t), 1, 0, 1)
+    add(np.arange(z0, w0 + t), 1, use_chips, use_chips)
 
     low, up = np.zeros(size), np.ones(size)
+    for g in range(t):
+        up[z0 + g] = float(g in free_hit)
+        up[w0 + g] = float(g in wildcard)
     for g in range(t):
         up[at(3, g)[~allowed[ids]]] = 0
         up[h0 + g] = MAX_WEEKLY
@@ -128,7 +152,7 @@ def plan_transfers(
     for i in np.flatnonzero(mine):
         for g in range(t):
             up[at(3, g)[i]] = 0
-    up[f0:] = MAX_FREE
+    up[f0 : f0 + t + 1] = MAX_FREE
     low[f0] = up[f0] = free
     whole = np.zeros(size)
     whole[: n * t] = 1
@@ -146,8 +170,10 @@ def plan_transfers(
         outs, ins = sorted(held - now), sorted(now - held)
         own = set(owned.tolist())
         cash += sum(sell[i] if i in own else buy[i] for i in outs) - sum(buy[i] for i in ins)
-        hits = max(0, len(ins) - left)
-        weeks.append(PlanWeek(outs, ins, squad, round(float(cash), 1), left, hits))
-        left = min(MAX_FREE, max(0, left - len(ins)) + 1)
+        chip = "freehit" if res.x[z0 + g] > 0.5 else "wildcard" if res.x[w0 + g] > 0.5 else None
+        hits = 0 if chip else max(0, len(ins) - left)
+        weeks.append(PlanWeek(outs, ins, squad, round(float(cash), 1), left, hits, chip))
+        if not chip:
+            left = min(MAX_FREE, max(0, left - len(ins)) + 1)
         held = now
     return weeks

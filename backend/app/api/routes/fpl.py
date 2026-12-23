@@ -25,6 +25,7 @@ _busy: dict[str, threading.Lock] = {}
 class Move(BaseModel):
     out: int
     in_: int = Field(alias="in")
+    sold: float | None = Field(default=None, ge=3, le=20)
     paid: float | None = Field(default=None, ge=3, le=20)
 
 
@@ -42,6 +43,7 @@ class AdviceRequest(BaseModel):
     free_transfers: int | None = Field(default=None, ge=0, le=5)
     league_id: int | None = Field(default=None, gt=0)
     stance: Literal["auto", "chase", "protect"] = "auto"
+    chips: list[Literal["wildcard", "freehit", "bboost", "3xc"]] | None = Field(default=None, max_length=4)
 
 
 def _run(fn: Callable[[], dict[str, Any]]) -> dict[str, Any]:
@@ -92,8 +94,8 @@ def _cached(key: str, fn: Callable[[], dict[str, Any]]) -> dict[str, Any]:
 @router.post("/advice")
 def advice(req: AdviceRequest) -> dict[str, Any]:
     """Squad tracker plus transfer, captain, line-up and chip recommendations."""
-    made = [{"out": m.out, "in": m.in_, "paid": m.paid} for m in req.made]
-    return _cached(req.model_dump_json(), lambda: advise(req.entry_id, made, req.bank, req.free_transfers, req.league_id, req.stance))
+    made = [{"out": m.out, "in": m.in_, "sold": m.sold, "paid": m.paid} for m in req.made]
+    return _cached(req.model_dump_json(), lambda: advise(req.entry_id, made, req.bank, req.free_transfers, req.league_id, req.stance, req.chips))
 
 
 @router.post("/squad")

@@ -9,7 +9,10 @@ from backend.app.fpl.optimizer import DISCOUNT, SQUAD, best_squad, lineup, squad
 from backend.app.fpl.planner import plan_transfers
 from backend.app.fpl.projections import expected_steps
 from backend.app.fpl.service import availability, return_date
-from backend.app.fpl.team import free_transfers, selling_price
+from types import SimpleNamespace
+
+from backend.app.fpl.client import FplError
+from backend.app.fpl.team import apply_edits, free_transfers, picked_lineup, selling_price
 
 NOW = datetime(2026, 12, 23, tzinfo=timezone.utc)
 
@@ -42,6 +45,32 @@ class Rules(unittest.TestCase):
     def test_chip_week_leaves_free_transfers_unchanged(self):
         h = {"chips": [{"event": 3, "name": "wildcard"}], "current": [week(1), week(2), week(3, 9)]}
         self.assertEqual(free_transfers(h), 2)
+
+
+class PickedLineup(unittest.TestCase):
+    def test_auto_subs_are_reversed(self):
+        picks = [{"element": i, "position": i, "is_captain": i == 9, "is_vice_captain": i == 3} for i in range(1, 16)]
+        picks[4]["element"], picks[12]["element"] = 13, 5      # 13 came on for 5
+        got = picked_lineup({"picks": picks, "automatic_subs": [{"element_in": 13, "element_out": 5}]})
+        self.assertEqual(got["starters"], list(range(1, 12)))
+        self.assertEqual(got["bench"], [12, 13, 14, 15])
+        self.assertEqual((got["captain"], got["vice"]), (9, 3))
+
+
+class EnteredTransfers(unittest.TestCase):
+    def setUp(self):
+        self.s = SimpleNamespace(index={i: i for i in range(4)}, players=[
+            {"web_name": n, "element_type": p, "now_cost": c, "team": i} for i, (n, p, c) in enumerate([("A", 4, 67), ("B", 4, 79), ("C", 3, 60), ("D", 4, 55)])])
+        self.team = SimpleNamespace(squad=[0, 2], sell={0: 6.4, 2: 6.0}, bank=2.6, free_transfers=2, pending=[], hits_taken=0)
+
+    def test_prices_you_type_set_the_bank(self):
+        t = apply_edits(self.s, self.team, [{"out": 0, "in": 1, "sold": 6.5, "paid": 7.8}], None, None)
+        self.assertEqual((t.bank, t.free_transfers, t.squad), (1.3, 1, [1, 2]))
+        self.assertEqual(t.sell[1], 7.8)          # a £0.1m rise is not yet profit
+
+    def test_position_must_match(self):
+        with self.assertRaises(FplError):
+            apply_edits(self.s, self.team, [{"out": 2, "in": 1}], None, None)
 
 
 class Availability(unittest.TestCase):
@@ -124,6 +153,25 @@ class Optimiser(unittest.TestCase):
         weeks = plan_transfers(xp, pos, team, price, price, np.ones(len(pos), bool), squad, 0.0, 1, 40, 1.5)
         self.assertEqual([len(w.ins) for w in weeks[:2]], [0, 2])
         self.assertIn(star, weeks[1].ins)
+
+    def test_free_hit_week_makes_no_moves_and_banks_nothing(self):
+        xp, pos, team, price, squad = league(2)
+        weeks = plan_transfers(xp, pos, team, price, price, np.ones(len(pos), bool), squad, 1.0, 1, 6, 1.5, free_hit={1: 90.0, 2: 60.0}, use_chips=1)
+        self.assertEqual([w.chip for w in weeks], [None, "freehit", None])
+        self.assertEqual(weeks[1].ins, [])
+        self.assertEqual(weeks[2].free_before, weeks[1].free_before)
+
+    def test_an_expiring_chip_is_used_even_when_the_gain_is_poor(self):
+        xp, pos, team, price, squad = league(2)
+        weeks = plan_transfers(xp, pos, team, price, price, np.ones(len(pos), bool), squad, 1.0, 1, 6, 1.5, free_hit={0: 1.0, 1: 2.0}, use_chips=1)
+        self.assertEqual([w.chip for w in weeks], [None, "freehit", None])
+
+    def test_wildcard_allows_many_moves_without_hits(self):
+        xp, pos, team, price, squad = league(2)
+        weeks = plan_transfers(xp, pos, team, price, price, np.ones(len(pos), bool), squad, 1.0, 1, 6, 1.5, wildcard=(0, 1, 2), use_chips=1)
+        wild = next(w for w in weeks if w.chip == "wildcard")
+        self.assertGreater(len(wild.ins), 5)
+        self.assertEqual(wild.hits, 0)
 
 
 class Maths(unittest.TestCase):
