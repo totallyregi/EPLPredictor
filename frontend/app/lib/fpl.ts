@@ -8,13 +8,15 @@ export interface FplPlayer {
 }
 export interface FplGw { gw: number; deadline: string }
 export interface Club { team: string; name: string; first_gw: number; games: FplFixture[][] }
-export interface PlanWeek { gw: number; moves: Move[]; free: number; hit: number; bank: number; points: number; gain: number; captain: number }
+export interface PlanWeek { gw: number; moves: Move[]; free: number; hit: number; bank: number; points: number; gain: number; captain: number; chip: string | null; chip_squad: number[] | null }
 export interface BuiltSquad { gameweeks: FplGw[]; lineup: Lineup; cost: number; points: number; players: Record<string, FplPlayer> }
 export interface Overview { gameweeks: FplGw[]; clubs: Club[]; players: FplPlayer[]; updated_at: string }
 export interface Move { out: number; in: number; gain: number; reason: string }
 export interface Option { transfers: number; moves: Move[]; hit: number; gain: number; gain_next: number; net: number; bank: number; free_next: number; recommended?: boolean }
+export interface Line { starters: number[]; bench: number[]; captain: number; vice: number }
 export interface Lineup { starters: number[]; bench: number[]; captain: number; vice: number; points: number; captain_options: number[] }
-export interface Chip { name: string; label: string; from: number; until: number; weeks: { gw: number; gain: number }[]; advice: 'play' | 'plan' | 'hold' | 'later'; play_gw: number | null; gain: number | null; note: string }
+export type ChipName = 'wildcard' | 'freehit' | 'bboost' | '3xc';
+export interface Chip { name: ChipName; label: string; from: number; until: number; set: 'current' | 'next'; weeks: { gw: number; gain: number }[]; advice: 'play' | 'plan' | 'hold' | 'lost' | 'later'; play_gw: number | null; gain: number | null; note: string }
 export interface Week { gw: number; points: number; average: number; rank: number; bench: number; transfers: number; hit: number }
 export interface League { id: number; name: string; rank: number; stance: 'chase' | 'protect'; ownership: Record<string, number>; rivals: { entry: number; manager: string; team: string; rank: number; total: number; gap: number; shared: number; captain: string | null; threats: string[] }[] }
 export interface Advice {
@@ -24,9 +26,10 @@ export interface Advice {
     chips_used: { gw: number; name: string }[]; last_picks: { id: number; points: number; played: boolean; captain: boolean; vice: boolean }[];
     seasons: { season: string; points: number; rank: number }[]; leagues: { id: number; name: string; rank: number; size: number | null }[];
   };
+  base: { squad: { id: number; sell: number }[]; bank: number; free_transfers: number; lineup: Line | null };
   squad: { id: number; sell: number }[]; bank: number; free_transfers: number; pending: { out: number; in: number }[]; pending_hit: number; budget: number;
   plan: { weeks: PlanWeek[]; net: number } | null; options: Option[]; alternatives: Option[]; recommended: number; lineup_now: Lineup; lineup: Lineup; chips: Chip[];
-  wildcard: { squad: number[]; cost: number } | null; alerts: { id: number; kind: 'news' | 'price'; text: string }[]; league: League | null;
+  chips_until: number | null; chips_detected: ChipName[]; alerts: { id: number; kind: 'news' | 'price'; text: string }[]; league: League | null;
   players: Record<string, FplPlayer>; rules: { hit_margin: number; free_value: number };
 }
 export interface PlayerHistory {

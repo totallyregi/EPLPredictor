@@ -265,7 +265,7 @@ class FplService:
 
     def overview(self) -> dict[str, Any]:
         s = self.snapshot()
-        show = [i for i, p in enumerate(s.players) if s.allowed[i] and (s.xp[i].sum() > 1 or float(p["selected_by_percent"]) >= 0.5)]
+        show = [i for i in range(len(s.players)) if s.allowed[i]]
         players = sorted((self.player_view(s, i) for i in show), key=lambda p: -p["xp_total"])
         return {"gameweeks": self.gameweeks(s), "players": players, "clubs": self.clubs(s), "updated_at": s.built_at.isoformat()}
 

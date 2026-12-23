@@ -1,8 +1,7 @@
 'use client';
 
 import { FormEvent, ReactNode, useState } from 'react';
-import type { Advice, Overview } from '../../lib/fpl';
-import Edits from './Edits';
+import type { Advice } from '../../lib/fpl';
 import type { TeamState } from './useTeam';
 
 const parseId = (text: string) => {
@@ -32,7 +31,7 @@ function Connect({ onSave }: { onSave: (id: number) => void }) {
 }
 
 /** Shows the connect form, loading and error states; renders children once advice is ready. */
-export default function TeamGate({ team, overview, children }: { team: TeamState; overview: Overview; children: (a: Advice) => ReactNode }) {
+export default function TeamGate({ team, children }: { team: TeamState; children: (a: Advice) => ReactNode }) {
   const { saved, ready, advice, busy, error } = team;
   if (!ready) return null;
   if (!saved) return <Connect onSave={team.connect} />;
@@ -41,14 +40,14 @@ export default function TeamGate({ team, overview, children }: { team: TeamState
       <div className="fpl-stack">
         {error ? <div className="glass card-pad" role="alert"><p>{error}</p><div className="row"><button type="button" className="cta" onClick={team.retry}>Try again</button><button type="button" className="ghost" onClick={team.forget}>Use a different team</button></div></div>
           : <div className="glass card-pad tr-loading"><span className="spinner" /> Loading your team and planning the next five gameweeks. This can take a minute or two when the server has been asleep.</div>}
-        {error && saved.made.length > 0 && <Edits team={team} overview={overview} />}
+        {error && saved.made.length > 0 && <div className="glass card-pad"><p>If the transfers you entered are the problem, you can clear them and start again.</p><div className="row"><button type="button" className="ghost" onClick={() => team.change({ made: [], bank: '', free: '' })}>Clear entered transfers</button></div></div>}
       </div>
     );
   }
   return (
     <div className={`fpl-stack ${busy ? 'busy' : ''}`} aria-busy={busy}>
       {error && <div className="glass card-pad err" role="alert">{error} What you see below is from before that change.</div>}
-      {busy && <p className="tr-loading" role="status"><span className="spinner" /> Updating your advice…</p>}
+      {busy && <p className="tr-loading" role="status"><span className="spinner" /> Updating your plan, captain, bench and chips for these changes. This can take up to 30 seconds.</p>}
       {children(advice)}
     </div>
   );

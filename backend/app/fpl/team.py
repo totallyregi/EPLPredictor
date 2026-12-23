@@ -24,6 +24,7 @@ class Team:
     chips: list[dict[str, Any]]
     pending: list[dict[str, int]] = field(default_factory=list)
     hits_taken: int = 0
+    lineup: dict[str, Any] | None = None   # the team as last picked, before any auto-subs
 
 
 def free_transfers(history: dict[str, Any]) -> int:
@@ -69,6 +70,25 @@ def available_chips(s: Snapshot, used: list[dict[str, Any]]) -> list[dict[str, A
     return out
 
 
+def picked_lineup(held: dict[str, Any]) -> dict[str, Any] | None:
+    """The starting XI, bench order and captains as the manager set them.
+
+    FPL swaps players around after automatic substitutions, but the next gameweek starts from
+    the original line-up, so those swaps are reversed here.
+    """
+    place = {p["element"]: p["position"] for p in held["picks"]}
+    for sub in reversed(held.get("automatic_subs") or []):
+        a, b = sub["element_in"], sub["element_out"]
+        if a in place and b in place:
+            place[a], place[b] = place[b], place[a]
+    order = sorted(place, key=place.get)  # type: ignore[arg-type]
+    captain = next((p["element"] for p in held["picks"] if p["is_captain"]), None)
+    vice = next((p["element"] for p in held["picks"] if p["is_vice_captain"]), None)
+    if len(order) != 15 or captain is None or vice is None:
+        return None
+    return {"starters": order[:11], "bench": order[11:], "captain": captain, "vice": vice}
+
+
 def load_team(s: Snapshot, entry_id: int) -> Team:
     entry = client.get(f"entry/{entry_id}/", ttl=300)
     history = client.get(f"entry/{entry_id}/history/", ttl=300)
@@ -91,7 +111,7 @@ def load_team(s: Snapshot, entry_id: int) -> Team:
     return Team(
         entry=entry, history=history, picks=shown["picks"], squad=squad,
         sell={p: selling_price(bought[p], s.players[s.index[p]]["now_cost"]) / 10 for p in squad},
-        bank=held["entry_history"]["bank"] / 10, free_transfers=free_transfers(history), chips=available_chips(s, history["chips"]),
+        bank=held["entry_history"]["bank"] / 10, free_transfers=free_transfers(history), chips=available_chips(s, history["chips"]), lineup=picked_lineup(held),
     )
 
 
@@ -108,7 +128,8 @@ def apply_edits(s: Snapshot, team: Team, made: list[dict[str, Any]], bank: float
             raise FplError(f"{a['web_name']} and {b['web_name']} play in different positions.", 400)
         team.squad[team.squad.index(out)] = new
         paid = round((move.get("paid") or b["now_cost"] / 10) * 10)
-        team.bank += team.sell.pop(out) - paid / 10
+        sold = team.sell.pop(out)
+        team.bank += (move.get("sold") or sold) - paid / 10
         team.sell[new] = selling_price(paid, b["now_cost"]) / 10
     clubs: dict[int, int] = {}
     for p in team.squad:
