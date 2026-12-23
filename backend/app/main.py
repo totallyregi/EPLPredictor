@@ -3,7 +3,7 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from .api.routes import admin, fixtures, history, predictions
+from .api.routes import admin, fixtures, fpl, history, predictions
 from .config import ensure_data_directories, settings
 from .model import store
 
@@ -32,6 +32,7 @@ def create_app() -> FastAPI:
     app.include_router(fixtures.router, prefix="/api", tags=["fixtures"])
     app.include_router(predictions.router, prefix="/api", tags=["predictions"])
     app.include_router(history.router, prefix="/api", tags=["history"])
+    app.include_router(fpl.router, prefix="/api", tags=["fpl"])
     app.include_router(admin.router, prefix="/api", tags=["admin"])
     return app
 

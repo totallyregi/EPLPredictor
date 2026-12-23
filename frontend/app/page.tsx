@@ -3,6 +3,7 @@
 import { AnimatePresence, MotionConfig, motion } from 'framer-motion';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import Background from './components/Background';
+import Brand from './components/Brand';
 import Fixtures from './components/Fixtures';
 import Hero, { pickFeatured } from './components/Hero';
 import Insights from './components/Insights';
@@ -20,15 +21,6 @@ const TABS = [
 ] as const;
 type Tab = (typeof TABS)[number]['id'];
 const MAX_ATTEMPTS = 5;
-
-function Logo() {
-  return (
-    <span className="logo">
-      <svg viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="14" fill="none" stroke="currentColor" strokeWidth="2" /><path d="M16 9l6 4.5-2.3 7h-7.4L10 13.5z" fill="currentColor" /></svg>
-      <span>EPL<b>Predictor</b></span>
-    </span>
-  );
-}
 
 export default function Home() {
   const [data, setData] = useState<Dashboard | null>(null);
@@ -69,7 +61,7 @@ export default function Home() {
     <MotionConfig reducedMotion="user">
       <Background />
       <header className="topbar">
-        <Logo />
+        <Brand active="matches" />
         {status === 'ready' && (
           <nav className="tabs" aria-label="Sections">
             {TABS.map((t) => (
