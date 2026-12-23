@@ -4,10 +4,13 @@ export interface FplPlayer {
   id: number; code: number; name: string; full_name: string; team: string; team_code: number; pos: Pos;
   price: number; owned: number; form: number; points: number; status: string; chance: number | null; news: string;
   xp: number[]; xp_total: number; minutes: number; start: number; parts: Record<string, number>;
-  fixtures: FplFixture[][]; price_trend: number; buyable: boolean;
+  fixtures: FplFixture[][]; price_trend: number; price_progress: number; price_week: number; price_season: number; net_transfers: number; penalties: boolean; buyable: boolean;
 }
 export interface FplGw { gw: number; deadline: string }
-export interface Overview { gameweeks: FplGw[]; players: FplPlayer[]; updated_at: string }
+export interface Club { team: string; name: string; first_gw: number; games: FplFixture[][] }
+export interface PlanWeek { gw: number; moves: Move[]; free: number; hit: number; bank: number; points: number; gain: number; captain: number }
+export interface BuiltSquad { gameweeks: FplGw[]; lineup: Lineup; cost: number; points: number; players: Record<string, FplPlayer> }
+export interface Overview { gameweeks: FplGw[]; clubs: Club[]; players: FplPlayer[]; updated_at: string }
 export interface Move { out: number; in: number; gain: number; reason: string }
 export interface Option { transfers: number; moves: Move[]; hit: number; gain: number; gain_next: number; net: number; bank: number; free_next: number; recommended?: boolean }
 export interface Lineup { starters: number[]; bench: number[]; captain: number; vice: number; points: number; captain_options: number[] }
@@ -22,7 +25,7 @@ export interface Advice {
     seasons: { season: string; points: number; rank: number }[]; leagues: { id: number; name: string; rank: number; size: number | null }[];
   };
   squad: { id: number; sell: number }[]; bank: number; free_transfers: number; pending: { out: number; in: number }[]; pending_hit: number; budget: number;
-  options: Option[]; alternatives: Option[]; recommended: number; lineup_now: Lineup; lineup: Lineup; chips: Chip[];
+  plan: { weeks: PlanWeek[]; net: number } | null; options: Option[]; alternatives: Option[]; recommended: number; lineup_now: Lineup; lineup: Lineup; chips: Chip[];
   wildcard: { squad: number[]; cost: number } | null; alerts: { id: number; kind: 'news' | 'price'; text: string }[]; league: League | null;
   players: Record<string, FplPlayer>; rules: { hit_margin: number; free_value: number };
 }

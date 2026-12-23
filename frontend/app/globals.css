@@ -46,6 +46,13 @@ button { background: none; border: 0; color: inherit; cursor: pointer; font: inh
 .tab-pill { background: var(--accent); border-radius: 999px; box-shadow: 0 0 24px rgba(198, 255, 77, 0.45); inset: 0; position: absolute; }
 .updated { color: var(--muted); font-size: 0.75rem; justify-self: end; }
 
+.brand { align-items: center; display: flex; gap: 1rem; min-width: 0; }
+.brand .logo { text-decoration: none; }
+.products { border: 1px solid var(--line); border-radius: 999px; display: flex; padding: 3px; }
+.products a { border-radius: 999px; color: var(--muted); font-size: 0.78rem; font-weight: 600; padding: 0.3rem 0.75rem; text-decoration: none; }
+.products a:hover { color: var(--text); }
+.products a[aria-current] { background: rgba(255, 255, 255, 0.12); color: var(--text); }
+
 .shell { margin: 0 auto; max-width: 1180px; padding: 0 1.5rem 6rem; }
 
 /* ---------- Boot / waking ---------- */
@@ -421,7 +428,7 @@ button { background: none; border: 0; color: inherit; cursor: pointer; font: inh
   .past-meta .xg { margin-left: 0; }
   .season-seg { width: 100%; }
   .season-seg button { flex: 1; }
-  .bottom-nav { grid-template-columns: repeat(6, 1fr); }
+  .bottom-nav { grid-template-columns: repeat(5, 1fr); }
   .bottom-nav button { font-size: 0.58rem; }
 }
 
@@ -441,7 +448,14 @@ button { background: none; border: 0; color: inherit; cursor: pointer; font: inh
   .tr > :nth-child(3) { display: none; }
   .tr { grid-template-columns: 1.6rem minmax(110px, 1fr) 2.4rem 2.4rem minmax(90px, 1fr) 4.2rem 4.2rem 4.2rem; }
 }
+@media (max-width: 1120px) and (min-width: 721px) {
+  .topbar { grid-template-columns: auto 1fr; }
+  .topbar .tabs { justify-self: end; }
+  .topbar .tabs button { padding-inline: 0.7rem; }
+  .topbar .updated { display: none; }
+}
 @media (max-width: 720px) {
+  .topbar .updated { display: none; }
   .topbar { grid-template-columns: 1fr auto; padding: 0.75rem 1rem; }
   .topbar .tabs { display: none; }
   .shell { padding: 0 1rem 7rem; }
@@ -476,7 +490,7 @@ button { background: none; border: 0; color: inherit; cursor: pointer; font: inh
   .h2h-body { grid-template-columns: 1fr; }
   .res { font-size: 0.8rem; grid-template-columns: 1fr 3rem 1fr; }
   .res > :first-child { display: none; }
-  .bottom-nav { backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px); background: rgba(10, 13, 20, 0.85); border: 1px solid var(--line); border-radius: 22px; bottom: 12px; display: grid; grid-template-columns: repeat(6, 1fr); left: 12px; padding: 6px; position: fixed; right: 12px; z-index: 60; }
+  .bottom-nav { backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px); background: rgba(10, 13, 20, 0.85); border: 1px solid var(--line); border-radius: 22px; bottom: 12px; display: grid; grid-template-columns: repeat(5, 1fr); left: 12px; padding: 6px; position: fixed; right: 12px; z-index: 60; }
   .bottom-nav button { align-items: center; border-radius: 16px; color: var(--muted); display: flex; flex-direction: column; font-size: 0.66rem; font-weight: 600; gap: 3px; padding: 0.5rem 0; position: relative; }
   .bottom-nav button svg, .bottom-nav button > span:not(.bn-pill) { position: relative; z-index: 1; }
   .bottom-nav svg { height: 20px; width: 20px; }

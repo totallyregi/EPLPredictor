@@ -3,8 +3,8 @@
 import { AnimatePresence, MotionConfig, motion } from 'framer-motion';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import Background from './components/Background';
+import Brand from './components/Brand';
 import Fixtures from './components/Fixtures';
-import Fpl from './components/fpl/Fpl';
 import Hero, { pickFeatured } from './components/Hero';
 import Insights from './components/Insights';
 import Predictor from './components/Predictor';
@@ -14,7 +14,6 @@ import type { Dashboard } from './lib/types';
 
 const TABS = [
   { id: 'fixtures', label: 'Fixtures', icon: 'M4 6h16M4 12h16M4 18h10' },
-  { id: 'fpl', label: 'FPL', icon: 'M8 4L3 7l2 4 2-1v10h10V10l2 1 2-4-5-3a4 4 0 0 1-8 0z' },
   { id: 'record', label: 'Track record', icon: 'M5 12l4 4L19 6' },
   { id: 'table', label: 'Table', icon: 'M4 5h16v14H4zM4 10h16M10 5v14' },
   { id: 'predictor', label: 'Predictor', icon: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zm0 0v18M3 12h18' },
@@ -22,15 +21,6 @@ const TABS = [
 ] as const;
 type Tab = (typeof TABS)[number]['id'];
 const MAX_ATTEMPTS = 5;
-
-function Logo() {
-  return (
-    <span className="logo">
-      <svg viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="14" fill="none" stroke="currentColor" strokeWidth="2" /><path d="M16 9l6 4.5-2.3 7h-7.4L10 13.5z" fill="currentColor" /></svg>
-      <span>EPL<b>Predictor</b></span>
-    </span>
-  );
-}
 
 export default function Home() {
   const [data, setData] = useState<Dashboard | null>(null);
@@ -71,7 +61,7 @@ export default function Home() {
     <MotionConfig reducedMotion="user">
       <Background />
       <header className="topbar">
-        <Logo />
+        <Brand active="matches" />
         {status === 'ready' && (
           <nav className="tabs" aria-label="Sections">
             {TABS.map((t) => (
@@ -120,7 +110,6 @@ export default function Home() {
               <AnimatePresence mode="wait">
                 <motion.section key={tab} initial={{ opacity: 0, y: 24 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -16 }} transition={{ duration: 0.35, ease: [0.22, 1, 0.36, 1] }}>
                   {tab === 'fixtures' && <Fixtures predictions={data.predictions} form={data.form} focusId={focusId} />}
-                  {tab === 'fpl' && <Fpl />}
                   {tab === 'record' && <TrackRecord />}
                   {tab === 'table' && <TableView table={data.table} sims={data.model.simulations} />}
                   {tab === 'predictor' && <Predictor teams={data.teams} />}
@@ -129,7 +118,7 @@ export default function Home() {
               </AnimatePresence>
             </div>
             <footer className="foot">
-              <span>Data: Football-Data.org and Fantasy Premier League · Model: Dixon-Coles Poisson · Built by Reginald Yang</span>
+              <span>Data: Football-Data.org · Model: Dixon-Coles Poisson · Built by Reginald Yang</span>
             </footer>
           </>
         )}

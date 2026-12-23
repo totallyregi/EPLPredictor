@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 import numpy as np
 
 from backend.app.fpl.optimizer import DISCOUNT, SQUAD, best_squad, lineup, squad_points
+from backend.app.fpl.planner import plan_transfers
 from backend.app.fpl.projections import expected_steps
 from backend.app.fpl.service import availability, return_date
 from backend.app.fpl.team import free_transfers, selling_price
@@ -17,7 +18,7 @@ def league(seed: int = 0, n_per: int = 12):
     """A made-up player pool plus a legal squad."""
     rng = np.random.default_rng(seed)
     pos = np.repeat([1, 2, 3, 4], n_per)
-    team = np.arange(len(pos)) % 12
+    team = np.arange(len(pos)) % 13
     price = np.round(rng.uniform(4, 10, len(pos)), 1)
     xp = np.clip(price[:, None] * 0.5 + rng.normal(0, 1.2, (len(pos), 3)), 0, None)
     squad = np.concatenate([np.flatnonzero(pos == p)[:k] for p, k in SQUAD.items()])
@@ -88,6 +89,41 @@ class Optimiser(unittest.TestCase):
         self.assertLessEqual(price[got].sum(), 90.001)
         self.assertLessEqual(np.bincount(team[got]).max(), 3)
         self.assertEqual({p: int((pos[got] == p).sum()) for p in SQUAD}, SQUAD)
+
+    def test_locked_player_is_kept(self):
+        xp, pos, team, price, _ = league(3)
+        worst = int(np.argmin(np.where(pos == 3, xp.sum(1), 99)))
+        self.assertIn(worst, best_squad(xp, pos, team, price, np.ones(len(pos), bool), 95.0, locked=(worst,)))
+
+    def test_plan_obeys_the_rules_every_week(self):
+        for seed in range(3):
+            xp, pos, team, price, squad = league(seed)
+            weeks = plan_transfers(xp, pos, team, price, price, np.ones(len(pos), bool), squad, 1.0, 1, 6, 1.5)
+            free, cash, held = 1, 1.0, set(squad.tolist())
+            for w in weeks:
+                held = (held - set(w.outs)) | set(w.ins)
+                cash += price[w.outs].sum() - price[w.ins].sum()
+                self.assertEqual(held, set(w.squad.tolist()))
+                self.assertEqual({p: int((pos[w.squad] == p).sum()) for p in SQUAD}, SQUAD)
+                self.assertLessEqual(np.bincount(team[w.squad]).max(), 3)
+                self.assertGreaterEqual(cash, -0.001)
+                self.assertEqual((w.free_before, w.hits), (free, max(0, len(w.ins) - free)))
+                free = min(5, max(0, free - len(w.ins)) + 1)
+
+    def test_plan_saves_a_transfer_when_only_a_double_move_pays(self):
+        # A star costs more than any single sale can fund, so the plan must bank one transfer first.
+        xp, pos, team, price, squad = league(1)
+        xp, price = np.full_like(xp, 2.0), np.full_like(price, 5.0)
+        star = next(i for i in np.flatnonzero(pos == 4) if i not in squad)
+        saver = next(i for i in np.flatnonzero(pos == 3) if i not in squad)
+        xp[star], price[star], price[saver] = 9.0, 7.0, 3.0
+        xp[:, 0][star] = 2.0              # no rush: the star's good run starts in week two
+        starters = pos == 3
+        xp[starters] = 3.0                # so downgrading a midfielder early would cost points
+        xp[saver] = 0.0
+        weeks = plan_transfers(xp, pos, team, price, price, np.ones(len(pos), bool), squad, 0.0, 1, 40, 1.5)
+        self.assertEqual([len(w.ins) for w in weeks[:2]], [0, 2])
+        self.assertIn(star, weeks[1].ins)
 
 
 class Maths(unittest.TestCase):

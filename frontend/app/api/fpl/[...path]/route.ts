@@ -29,8 +29,9 @@ export async function GET(_: Request, { params }: { params: { path: string[] } }
 }
 
 export async function POST(request: Request, { params }: { params: { path: string[] } }) {
-  if (params.path.join('/') !== 'advice') return NextResponse.json({ error: 'Not found' }, { status: 404 });
+  const path = params.path.join('/');
+  if (path !== 'advice' && path !== 'squad') return NextResponse.json({ error: 'Not found' }, { status: 404 });
   const body = await request.json().catch(() => null);
   if (!body) return NextResponse.json({ error: 'Invalid request' }, { status: 400 });
-  return relay('advice', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  return relay(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
 }

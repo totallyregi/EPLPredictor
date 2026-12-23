@@ -95,7 +95,7 @@ def load_team(s: Snapshot, entry_id: int) -> Team:
     )
 
 
-def apply_edits(s: Snapshot, team: Team, made: list[dict[str, int]], bank: float | None, free: int | None) -> Team:
+def apply_edits(s: Snapshot, team: Team, made: list[dict[str, Any]], bank: float | None, free: int | None) -> Team:
     """Apply transfers the manager has already made this week, plus any manual corrections."""
     for move in made:
         out, new = move["out"], move["in"]
@@ -107,8 +107,9 @@ def apply_edits(s: Snapshot, team: Team, made: list[dict[str, int]], bank: float
         if a["element_type"] != b["element_type"]:
             raise FplError(f"{a['web_name']} and {b['web_name']} play in different positions.", 400)
         team.squad[team.squad.index(out)] = new
-        team.bank += team.sell.pop(out) - b["now_cost"] / 10
-        team.sell[new] = b["now_cost"] / 10
+        paid = round((move.get("paid") or b["now_cost"] / 10) * 10)
+        team.bank += team.sell.pop(out) - paid / 10
+        team.sell[new] = selling_price(paid, b["now_cost"]) / 10
     clubs: dict[int, int] = {}
     for p in team.squad:
         club = s.players[s.index[p]]["team"]

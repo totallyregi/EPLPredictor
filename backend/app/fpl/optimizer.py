@@ -88,6 +88,7 @@ def best_squad(
     max_transfers: int = 15,
     banned: tuple[int, ...] = (),
     bench_weight: float = BENCH_WEIGHT,
+    locked: tuple[int, ...] = (),
 ) -> np.ndarray | None:
     """Best 15 to hold across the gameweeks in ``xp`` using at most ``max_transfers`` changes.
 
@@ -95,7 +96,7 @@ def best_squad(
     full budget when building from scratch.
     """
     owned = np.array([], dtype=int) if owned is None else owned
-    ids = candidates(xp, buy, pos, allowed, owned)
+    ids = candidates(xp, buy, pos, allowed, np.union1d(owned, np.array(locked, dtype=int)).astype(int))
     ids = np.array([i for i in ids if i not in banned or i in owned])
     n, t = len(ids), xp.shape[1]
     is_owned = np.isin(ids, owned)
@@ -151,9 +152,11 @@ def best_squad(
     a = coo_matrix((np.concatenate(vals), (np.concatenate(rows), np.concatenate(cols))), shape=(count, size)).tocsc()
     upper = np.ones(size)
     upper[:n][~allowed[ids] & ~is_owned] = 0
+    lower = np.zeros(size)
+    lower[:n][np.isin(ids, locked)] = 1
     integrality = np.zeros(size)
     integrality[:n] = 1
-    res = milp(obj, constraints=LinearConstraint(a, lo, hi), bounds=Bounds(0, upper), integrality=integrality, options={"time_limit": SOLVER_SECONDS, "mip_rel_gap": 1e-3})
+    res = milp(obj, constraints=LinearConstraint(a, lo, hi), bounds=Bounds(lower, upper), integrality=integrality, options={"time_limit": SOLVER_SECONDS, "mip_rel_gap": 1e-3})
     if res.x is None:
         return None
     return ids[res.x[:n] > 0.5]

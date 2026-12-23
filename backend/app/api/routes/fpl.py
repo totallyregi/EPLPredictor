@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import logging
+import threading
 import time
 from typing import Any, Callable, Literal
 
 from fastapi import APIRouter, HTTPException, Path
 from pydantic import BaseModel, Field
 
-from ...fpl.advice import advise
+from ...fpl.advice import advise, build_squad
 from ...fpl.client import FplError
 from ...fpl.service import service
 
@@ -18,11 +19,20 @@ log = logging.getLogger("epl.fpl")
 
 _answers: dict[str, tuple[float, dict[str, Any]]] = {}
 ANSWER_SECONDS = 300
+_busy: dict[str, threading.Lock] = {}
 
 
 class Move(BaseModel):
     out: int
     in_: int = Field(alias="in")
+    paid: float | None = Field(default=None, ge=3, le=20)
+
+
+class SquadRequest(BaseModel):
+    budget: float = Field(default=100, ge=70, le=130)
+    weeks: int = Field(default=5, ge=1, le=5)
+    locked: list[int] = Field(default_factory=list, max_length=15)
+    banned: list[int] = Field(default_factory=list, max_length=50)
 
 
 class AdviceRequest(BaseModel):
@@ -64,16 +74,29 @@ def accuracy() -> dict[str, Any]:
     return _run(service.accuracy)
 
 
+def _cached(key: str, fn: Callable[[], dict[str, Any]]) -> dict[str, Any]:
+    """Remember answers briefly. If a slow request is retried, the retry waits for the first instead of starting again."""
+    lock = _busy.setdefault(key, threading.Lock())
+    with lock:
+        hit = _answers.get(key)
+        if hit and time.time() - hit[0] < ANSWER_SECONDS:
+            return hit[1]
+        result = _run(fn)
+        if len(_answers) > 100:
+            _answers.clear()
+            _busy.clear()
+        _answers[key] = (time.time(), result)
+        return result
+
+
 @router.post("/advice")
 def advice(req: AdviceRequest) -> dict[str, Any]:
     """Squad tracker plus transfer, captain, line-up and chip recommendations."""
-    key = req.model_dump_json()
-    hit = _answers.get(key)
-    if hit and time.time() - hit[0] < ANSWER_SECONDS:
-        return hit[1]
-    made = [{"out": m.out, "in": m.in_} for m in req.made]
-    result = _run(lambda: advise(req.entry_id, made, req.bank, req.free_transfers, req.league_id, req.stance))
-    if len(_answers) > 100:
-        _answers.clear()
-    _answers[key] = (time.time(), result)
-    return result
+    made = [{"out": m.out, "in": m.in_, "paid": m.paid} for m in req.made]
+    return _cached(req.model_dump_json(), lambda: advise(req.entry_id, made, req.bank, req.free_transfers, req.league_id, req.stance))
+
+
+@router.post("/squad")
+def squad(req: SquadRequest) -> dict[str, Any]:
+    """Best possible squad for a budget, for Wildcards, Free Hits and new teams."""
+    return _cached("squad" + req.model_dump_json(), lambda: build_squad(req.budget, req.weeks, req.locked, req.banned))

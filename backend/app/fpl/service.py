@@ -257,6 +257,9 @@ class FplService:
             "parts": {c: round(float(s.proj[c][i, 0]), 2) for c in COMPONENTS},
             "fixtures": [[{k: f[k] for k in ("opp", "home", "goals_for", "clean_sheet")} for f in s.fixture_view.get((p["team"], g), [])] for g in s.gws],
             "price_trend": int(trend[0]["likelihood"]) if trend else 0,
+            "price_progress": round(float(p.get("price_change_percent") or 0)), "price_week": p["cost_change_event"] / 10, "price_season": p["cost_change_start"] / 10,
+            "net_transfers": p["transfers_in_event"] - p["transfers_out_event"],
+            "penalties": p.get("penalties_order") == 1,
             "buyable": bool(s.allowed[i]),
         }
 
@@ -264,7 +267,20 @@ class FplService:
         s = self.snapshot()
         show = [i for i, p in enumerate(s.players) if s.allowed[i] and (s.xp[i].sum() > 1 or float(p["selected_by_percent"]) >= 0.5)]
         players = sorted((self.player_view(s, i) for i in show), key=lambda p: -p["xp_total"])
-        return {"gameweeks": self.gameweeks(s), "players": players, "updated_at": s.built_at.isoformat()}
+        return {"gameweeks": self.gameweeks(s), "players": players, "clubs": self.clubs(s), "updated_at": s.built_at.isoformat()}
+
+    @staticmethod
+    def clubs(s: Snapshot, ahead: int = 8) -> list[dict[str, Any]]:
+        """Fixture outlook per club, further out than the player projections."""
+        gws = list(range(s.gws[0], min(s.gws[0] + ahead, max(s.events) + 1)))
+        rows = {t: {"team": v["short_name"], "name": v["name"], "games": [[] for _ in gws]} for t, v in s.teams.items()}
+        for f in s.fixtures:
+            if f["event"] not in gws:
+                continue
+            for me, opp, home in ((f["team_h"], f["team_a"], True), (f["team_a"], f["team_h"], False)):
+                ctx = fixture_context(store.model, s.teams[me]["code"], s.teams[opp]["code"], home)
+                rows[me]["games"][f["event"] - gws[0]].append({"opp": s.teams[opp]["short_name"], "home": home, "goals_for": round(ctx["goals_for"], 2), "clean_sheet": round(ctx["clean_sheet"], 3)})
+        return [{**r, "first_gw": gws[0]} for r in rows.values()]
 
     @staticmethod
     def gameweeks(s: Snapshot) -> list[dict[str, Any]]:
