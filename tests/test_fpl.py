@@ -1,0 +1,100 @@
+"""Run with: python -m unittest discover tests"""
+
+import unittest
+from datetime import datetime, timezone
+
+import numpy as np
+
+from backend.app.fpl.optimizer import DISCOUNT, SQUAD, best_squad, lineup, squad_points
+from backend.app.fpl.projections import expected_steps
+from backend.app.fpl.service import availability, return_date
+from backend.app.fpl.team import free_transfers, selling_price
+
+NOW = datetime(2026, 12, 23, tzinfo=timezone.utc)
+
+
+def league(seed: int = 0, n_per: int = 12):
+    """A made-up player pool plus a legal squad."""
+    rng = np.random.default_rng(seed)
+    pos = np.repeat([1, 2, 3, 4], n_per)
+    team = np.arange(len(pos)) % 12
+    price = np.round(rng.uniform(4, 10, len(pos)), 1)
+    xp = np.clip(price[:, None] * 0.5 + rng.normal(0, 1.2, (len(pos), 3)), 0, None)
+    squad = np.concatenate([np.flatnonzero(pos == p)[:k] for p, k in SQUAD.items()])
+    return xp, pos, team, price, squad
+
+
+def week(event, transfers=0):
+    return {"event": event, "event_transfers": transfers}
+
+
+class Rules(unittest.TestCase):
+    def test_selling_price_keeps_half_the_rise(self):
+        self.assertEqual(selling_price(50, 53), 51)
+        self.assertEqual(selling_price(50, 54), 52)
+        self.assertEqual(selling_price(50, 47), 47)
+
+    def test_free_transfers_bank_to_five(self):
+        self.assertEqual(free_transfers({"chips": [], "current": [week(g) for g in range(1, 10)]}), 5)
+        self.assertEqual(free_transfers({"chips": [], "current": [week(1), week(2, 3)]}), 1)
+
+    def test_chip_week_leaves_free_transfers_unchanged(self):
+        h = {"chips": [{"event": 3, "name": "wildcard"}], "current": [week(1), week(2), week(3, 9)]}
+        self.assertEqual(free_transfers(h), 2)
+
+
+class Availability(unittest.TestCase):
+    def test_dates(self):
+        self.assertEqual(return_date("Ankle injury - Expected back 16 Jan", NOW), datetime(2027, 1, 16, tzinfo=timezone.utc))
+        self.assertEqual(return_date("Suspended until 30 Dec", NOW), datetime(2026, 12, 30, tzinfo=timezone.utc))
+        self.assertIsNone(return_date("Knee injury - Unknown return date", NOW))
+
+    def test_suspended_player_returns_at_full_chance(self):
+        p = {"status": "s", "chance_of_playing_next_round": 0, "news": "Suspended until 30 Dec"}
+        kicks = [datetime(2026, 12, 26, tzinfo=timezone.utc), datetime(2026, 12, 30, tzinfo=timezone.utc)]
+        self.assertEqual(availability(p, kicks, NOW), [0.0, 1.0])
+
+
+class Optimiser(unittest.TestCase):
+    def test_lineup_is_legal(self):
+        xp, pos, *_, squad = league()
+        x = lineup(squad, xp[:, 0], pos)
+        counts = [int((pos[x.starters] == p).sum()) for p in (1, 2, 3, 4)]
+        self.assertEqual((sum(counts), counts[0]), (11, 1))
+        self.assertTrue(counts[1] >= 3 and counts[2] >= 2 and counts[3] >= 1)
+        self.assertEqual(sorted([*x.starters, *x.bench]), sorted(squad.tolist()))
+        self.assertEqual(x.captain, max(x.starters, key=lambda i: xp[i, 0]))
+
+    def test_single_transfer_matches_brute_force(self):
+        for seed in range(6):
+            xp, pos, team, price, squad = league(seed)
+            allowed, bank = np.ones(len(pos), bool), 1.0
+            w = DISCOUNT ** np.arange(3)
+            best = 0.0
+            for o in squad:
+                for i in np.flatnonzero(pos == pos[o]):
+                    new = np.where(squad == o, i, squad)
+                    if i in squad or price[i] > bank + price[o] or np.bincount(team[new]).max() > 3:
+                        continue
+                    best = max(best, float((w * (squad_points(new, xp, pos) - squad_points(squad, xp, pos))).sum()))
+            got = best_squad(xp, pos, team, price, allowed, bank, squad, price, 1)
+            gain = float((w * (squad_points(got, xp, pos) - squad_points(squad, xp, pos))).sum())
+            # The solver averages bench cover, so allow a small difference.
+            self.assertGreaterEqual(gain, best - 0.6, f"seed {seed}")
+
+    def test_full_rebuild_respects_every_rule(self):
+        xp, pos, team, price, _ = league(3)
+        got = best_squad(xp, pos, team, price, np.ones(len(pos), bool), 90.0)
+        self.assertLessEqual(price[got].sum(), 90.001)
+        self.assertLessEqual(np.bincount(team[got]).max(), 3)
+        self.assertEqual({p: int((pos[got] == p).sum()) for p in SQUAD}, SQUAD)
+
+
+class Maths(unittest.TestCase):
+    def test_expected_steps(self):
+        rng = np.random.default_rng(1)
+        self.assertAlmostEqual(float(expected_steps(np.array([3.0]), 3)[0]), float((rng.poisson(3, 200000) // 3).mean()), places=2)
+
+
+if __name__ == "__main__":
+    unittest.main()

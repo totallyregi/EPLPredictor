@@ -10,6 +10,16 @@ A machine learning system for predicting Premier League match outcomes, featurin
 - **Endpoints:** `GET /api/predictions?matchdays=4` (all upcoming predictions + team form + model info in one call), `POST /api/predict`, `GET /api/history?limit=10`, `GET /api/fixtures/week`, `POST /api/admin/refresh-data` (needs `X-Refresh-Token`).
 - **Frontend** API routes are `force-dynamic` (previously Next.js froze them at build time) and show a "waking up" state with auto-retry while Render's free instance boots, instead of fabricated fallback numbers.
 
+## Fantasy Premier League tab
+
+- **Projections** (`backend/app/fpl/projections.py`): expected points for each player over the next five gameweeks, built from playing time, goals, assists, clean sheets, saves, defensive actions, bonus and cards. Goals and clean sheets come from the match model above. Injuries, suspensions and return dates come from FPL.
+- **Your team** (`team.py`): rebuilds a squad, selling prices, bank, free transfers and chips from a public team ID. FPL hides transfers until the deadline, so the page lets you add ones you've already made.
+- **Advice** (`optimizer.py`, `advice.py`): an exact solver compares saving, each number of free transfers and a -4 hit, then plans captain, bench and chips. Mini-league mode tilts player values by up to 10% based on what nearby rivals own.
+- **Accuracy** (`evaluate.py`): replays the season using only earlier data. Settings were tuned on 2025/26 and checked on 2026/27.
+- **Endpoints:** `GET /api/fpl/overview`, `GET /api/fpl/player/{id}`, `GET /api/fpl/accuracy`, `POST /api/fpl/advice`.
+- **Each summer:** rebuild last season's player totals with `python -m backend.scripts.fpl_backtest priors --season 2026-27`, and add any newly promoted club to `TEAM_NAMES` in `projections.py`.
+- **Tests:** `python -m unittest discover tests`
+
 ## Features
 
 - **Football-Data.org Pipeline**: Pull and process 5 years of EPL match data from API
