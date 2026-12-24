@@ -35,6 +35,7 @@ export default function PlayerSheet({ id, gameweeks, onClose }: { id: number; ga
             {p.news && <p className="notice">{p.news}</p>}
             <h4>GW{gameweeks[0].gw} projection: {p.xp[0].toFixed(1)} points <small>{fixtureText(p.fixtures[0])} · {Math.round(p.start * 100)}% to start</small></h4>
             <ul className="parts">{PARTS.filter(([k]) => Math.abs(p.parts[k]) >= 0.05).map(([k, l]) => <li key={k}><span>{l}</span><b>{signed(p.parts[k])}</b></li>)}</ul>
+            <p className="muted small">Per 90 minutes: {p.xg90.toFixed(2)} xG, {p.xa90.toFixed(2)} xA{p.penalties ? ' · takes penalties' : ''}{p.ban_risk ? ' · one booking from a ban' : ''}</p>
             <h4>Past seasons</h4>
             {data.seasons.length ? (
               <div className="fpl-scroll"><table className="fpl-table slim"><thead><tr><th>Season</th><th className="n">Points</th><th className="n">Mins</th><th className="n">Goals</th><th className="n">Assists</th><th className="n">Clean sheets</th><th className="n">Start price</th></tr></thead>

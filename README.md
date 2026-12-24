@@ -16,12 +16,12 @@ Its own section of the site: My team, Planner (with a squad builder), Players (w
 
 My team starts from the line-up last picked on FPL and can be edited: swap, captain, bench order, transfers (with the prices paid) and chips left. Edits stay in the browser and clear at each deadline.
 
-- **Projections** (`backend/app/fpl/projections.py`): expected points for each player over the next five gameweeks, built from playing time, goals, assists, clean sheets, saves, defensive actions, bonus and cards. Goals and clean sheets come from the match model above. Injuries, suspensions and return dates come from FPL.
+- **Projections** (`backend/app/fpl/projections.py`): expected points for each player over the next five gameweeks, built from playing time, goals, assists, clean sheets, saves, defensive actions, bonus and cards. Team goals and clean sheets (`teams.py`) use the match model fitted to 70% xG and 30% goals, averaged with bookmaker odds for upcoming games (`odds.py`, from Football-Data.co.uk). A start model uses recent minutes, ownership and this week's transfers. Injuries, suspensions, ban risk and loan rules come from FPL.
 - **Your team** (`team.py`): rebuilds a squad, selling prices, bank, free transfers and chips from a public team ID. FPL hides transfers until the deadline, so the page lets you add ones you've already made.
 - **Advice** (`planner.py`, `optimizer.py`, `advice.py`): a solver plans transfers over five gameweeks, including when to save them, then picks captain, bench and chips. A set of chips about to expire is always scheduled before it is lost, and transfers are planned around it. Mini-league mode tilts player values by up to 10% based on what nearby rivals own.
-- **Accuracy** (`evaluate.py`): replays the season using only earlier data. Settings were tuned on 2025/26 and checked on 2026/27.
+- **Accuracy** (`evaluate.py`): replays the season using only earlier data. Settings were tuned on 2025/26 and checked on 2026/27. Transfer rules, the scaling of promised gains and the confidence figures (`reasons.py`) come from replaying past decisions.
 - **Endpoints:** `GET /api/fpl/overview`, `GET /api/fpl/player/{id}`, `GET /api/fpl/accuracy`, `POST /api/fpl/advice`, `POST /api/fpl/squad`.
-- **Each summer:** rebuild last season's player totals with `python -m backend.scripts.fpl_backtest priors --season 2026-27`, and add any newly promoted club to `TEAM_NAMES` in `projections.py`.
+- **Each summer:** rebuild last season's player totals and match xG with `python -m backend.scripts.fpl_backtest priors --season 2026-27`, and add any newly promoted club to `TEAM_NAMES` in `projections.py`.
 - **Tests:** `python -m unittest discover tests`
 
 ## Features

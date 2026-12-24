@@ -16,6 +16,7 @@ import numpy as np
 import pandas as pd
 
 from ..model import store
+from . import odds, teams as strength
 from .client import client
 from .evaluate import evaluate
 from .projections import COMPONENTS, DEF, DEFCON_MIN, STATS, TEAM_NAMES, Panel, fixture_context, project_gameweeks
@@ -23,6 +24,7 @@ from .projections import COMPONENTS, DEF, DEFCON_MIN, STATS, TEAM_NAMES, Panel, 
 log = logging.getLogger("epl.fpl")
 
 HORIZON = 5
+FIVE_BOOKINGS_UNTIL = 19
 REFRESH_SECONDS = 900
 LAST_SEASON = Path(__file__).with_name("last_season.json")
 POS_NAMES = {1: "GKP", 2: "DEF", 3: "MID", 4: "FWD"}
@@ -47,6 +49,9 @@ class Snapshot:
     proj: dict[str, np.ndarray]
     rates: dict[str, np.ndarray]
     panel: Panel
+    model: strength.TeamModel
+    matches: pd.DataFrame                  # past results with xG blended in
+    form: dict[str, dict[str, Any]]
     fixtures: list[dict[str, Any]]
     fixture_view: dict[tuple[int, int], list[dict[str, Any]]]   # (team id, gw) -> fixtures
     teams: dict[int, dict[str, Any]]
@@ -79,8 +84,25 @@ def return_date(news: str, now: datetime) -> datetime | None:
     return None
 
 
-def availability(player: dict[str, Any], kickoffs: list[datetime | None], now: datetime) -> list[float]:
-    """Chance the player is fit for each upcoming gameweek (None = blank gameweek)."""
+def availability(player: dict[str, Any], kickoffs: list[datetime | None], now: datetime, gws: list[int] | None = None) -> list[float]:
+    """Chance the player is available for each upcoming gameweek (None = blank gameweek)."""
+    out = _fitness(player, kickoffs, now)
+    for risk in player.get("scout_risks") or []:
+        if risk["property"] == "loan_ineligible" and gws and risk.get("gameweek") in gws:
+            out[gws.index(risk["gameweek"])] = 0.0
+        elif risk["property"] == "suspension_risk":
+            # One booking from a ban. He misses the match after the booking, and only once.
+            nineties = player.get("minutes", 0) / 90
+            booked = min(0.35, (player.get("yellow_cards", 0) + 1.5) / (nineties + 10))
+            for g in range(1, len(out)):
+                # Five bookings only bring a ban in a club's first 19 matches.
+                if gws and player.get("yellow_cards", 0) < 5 and gws[g - 1] > FIVE_BOOKINGS_UNTIL:
+                    break
+                out[g] *= 1 - booked * (1 - booked) ** (g - 1)
+    return out
+
+
+def _fitness(player: dict[str, Any], kickoffs: list[datetime | None], now: datetime) -> list[float]:
     status, chance = player["status"], player["chance_of_playing_next_round"]
     if status == "a":
         return [1.0] * len(kickoffs)
@@ -137,8 +159,6 @@ class FplService:
     # ------------------------------------------------------------------ build
     def _build(self) -> Snapshot:
         store.ensure()
-        if store.model is None:
-            raise RuntimeError("Match model is not ready yet")
         now = datetime.now(timezone.utc)
         boot = client.get("bootstrap-static/", ttl=300)
         fixtures = client.get("fixtures/", ttl=300)
@@ -146,14 +166,20 @@ class FplService:
         teams = {t["id"]: t for t in boot["teams"]}
         events = {e["id"]: e for e in boot["events"]}
         for t in teams.values():
-            if TEAM_NAMES.get(t["code"]) not in store.model.attack:
-                log.warning("No match ratings for %s (code %s); using the promoted-team prior", t["name"], t["code"])
+            if t["code"] not in TEAM_NAMES:
+                log.warning("%s (code %s) is not in TEAM_NAMES; using the promoted-team prior", t["name"], t["code"])
 
         upcoming = [e for e in events if _when(events[e]["deadline_time"]) > now]
         gws = sorted(upcoming)[:HORIZON]
         if not gws:
             raise RuntimeError("The FPL season has finished. Projections return when next season's game opens.")
-        panel = self._panel(players, teams, fixtures, gws[0])
+        panel, match_xg = self._panel(players, teams, fixtures, gws[0], boot["total_players"])
+        results, season = self._results(fixtures, teams)
+        xg = {**strength.past_xg(), **{(season, h, a): v for (h, a), v in match_xg.items()}}
+        matches = strength.blend(results, xg)
+        names = {t["code"]: TEAM_NAMES.get(t["code"], str(t["code"])) for t in teams.values()}
+        market = {(names[h], names[a]): v for (h, a), v in odds.upcoming().items() if h in names and a in names}
+        model = strength.TeamModel(strength.fit(matches, pd.Timestamp(now)), market)
 
         by_gw: dict[int, list[tuple[int, int, bool]]] = {}
         view: dict[tuple[int, int], list[dict[str, Any]]] = {}
@@ -164,7 +190,7 @@ class FplService:
                 continue
             for me, opp, home in ((f["team_h"], f["team_a"], True), (f["team_a"], f["team_h"], False)):
                 by_gw.setdefault(gw, []).append((teams[me]["code"], teams[opp]["code"], home))
-                ctx = fixture_context(store.model, teams[me]["code"], teams[opp]["code"], home)
+                ctx = fixture_context(model, teams[me]["code"], teams[opp]["code"], home)
                 view.setdefault((me, gw), []).append({
                     "opp": teams[opp]["short_name"], "home": home, "kickoff": f["kickoff_time"],
                     "goals_for": round(ctx["goals_for"], 2), "goals_against": round(ctx["goals_against"], 2), "clean_sheet": round(ctx["clean_sheet"], 3),
@@ -172,15 +198,15 @@ class FplService:
                 if f["kickoff_time"]:
                     kicks[(me, gw)] = min(kicks.get((me, gw), _when(f["kickoff_time"])), _when(f["kickoff_time"]))
 
-        avail = np.array([availability(p, [kicks.get((p["team"], g)) for g in gws], now) for p in players])
-        proj, rates = project_gameweeks(panel, store.model, by_gw, gws, avail, self._start_until(players, events, panel.games.shape[1]))
+        avail = np.array([availability(p, [kicks.get((p["team"], g)) for g in gws], now, gws) for p in players])
+        proj, rates = project_gameweeks(panel, model, by_gw, gws, avail, self._start_until(players, events, panel.games.shape[1]))
         current = next((e["id"] for e in boot["events"] if e["is_current"]), None)
         log.info("Projected %d players for GW%d-%d", len(players), gws[0], gws[-1])
         return Snapshot(
             players=players, index={p["id"]: i for i, p in enumerate(players)}, pos=panel.pos,
             team=np.array([p["team"] for p in players]), price=np.array([p["now_cost"] / 10 for p in players]),
             allowed=np.array([bool(p.get("can_select", True)) and p["status"] != "u" and not p.get("removed") for p in players]),
-            gws=gws, proj=proj, rates=rates, panel=panel, fixtures=fixtures, fixture_view=view, teams=teams, events=events,
+            gws=gws, proj=proj, rates=rates, panel=panel, model=model, matches=matches, form=strength.form(results, xg, season), fixtures=fixtures, fixture_view=view, teams=teams, events=events,
             chips=boot["chips"], current_gw=current, built_at=now,
         )
 
@@ -196,7 +222,19 @@ class FplService:
         return out
 
     @staticmethod
-    def _panel(players: list[dict[str, Any]], teams: dict[int, dict[str, Any]], fixtures: list[dict[str, Any]], next_gw: int) -> Panel:
+    def _results(fixtures: list[dict[str, Any]], teams: dict[int, dict[str, Any]]) -> tuple[pd.DataFrame, int]:
+        """Past seasons from Football-Data, plus this season straight from FPL, which updates within minutes."""
+        season = min(_when(f["kickoff_time"]) for f in fixtures if f["kickoff_time"]).year
+        past = store.played(store.df)
+        cols = ["season", "kickoff", "home_team", "away_team", "home_goals", "away_goals"]
+        now = pd.DataFrame(
+            [(season, pd.Timestamp(f["kickoff_time"]), TEAM_NAMES.get(teams[f["team_h"]]["code"], str(teams[f["team_h"]]["code"])),
+              TEAM_NAMES.get(teams[f["team_a"]]["code"], str(teams[f["team_a"]]["code"])), float(f["team_h_score"]), float(f["team_a_score"]))
+             for f in fixtures if f["finished"] or f["finished_provisional"]], columns=cols)
+        return pd.concat([past.loc[past["season"] < season, cols], now], ignore_index=True), season
+
+    @staticmethod
+    def _panel(players: list[dict[str, Any]], teams: dict[int, dict[str, Any]], fixtures: list[dict[str, Any]], next_gw: int, managers: int) -> tuple[Panel, dict[tuple[str, str], tuple[float, float]]]:
         rounds = next_gw - 1
         done = [f for f in fixtures if f["event"] and f["event"] <= rounds and (f["finished"] or f["finished_provisional"])]
         settled = {g for g in range(1, rounds + 1) if all(f["finished"] for f in fixtures if f["event"] == g)}
@@ -212,6 +250,7 @@ class FplService:
         pos = np.array([p["element_type"] for p in players])
         team = np.array([p["team"] for p in players])
         stats = {s: np.zeros((n, rounds)) for s in STATS}
+        sides: dict[tuple[int, int], list[float]] = {}     # (fixture, team) -> [xG, minutes]
         for g, data in enumerate(live):
             for e in data["elements"]:
                 i = index.get(e["id"])
@@ -220,6 +259,10 @@ class FplService:
                 raw = e["stats"]
                 for s, key in LIVE_KEYS.items():
                     stats[s][i, g] = float(raw[key])
+                if len(e["explain"]) == 1:
+                    side = sides.setdefault((e["explain"][0]["fixture"], int(team[i])), [0.0, 0.0])
+                    side[0] += float(raw["expected_goals"])
+                    side[1] += raw["minutes"]
                 stats["full"][i, g] = sum(1 for x in e["explain"] for s in x["stats"] if s["identifier"] == "minutes" and s["value"] >= 60)
                 hits = sum(1 for x in e["explain"] for s in x["stats"] if s["identifier"] == "defensive_contribution" and s["points"] > 0)
                 if not hits and pos[i] >= DEF and len(e["explain"]) == 1:
@@ -229,6 +272,18 @@ class FplService:
         for f in done:
             played[f["team_h"], f["event"] - 1] += 1
             played[f["team_a"], f["event"] - 1] += 1
+
+        match_xg = {}
+        for f in done:
+            h, a = sides.get((f["id"], f["team_h"])), sides.get((f["id"], f["team_a"]))
+            # Skip matches with players missing from the data (double gameweeks, mid-season moves).
+            if h and a and h[1] > 850 and a[1] > 850:
+                match_xg[(TEAM_NAMES.get(teams[f["team_h"]]["code"], ""), TEAM_NAMES.get(teams[f["team_a"]]["code"], ""))] = (h[0], a[0])
+
+        owned = np.array([float(p["selected_by_percent"]) / 100 for p in players])
+        net = np.array([p["transfers_in_event"] - p["transfers_out_event"] for p in players]) / np.maximum(owned * managers, managers * 0.002)
+        # Injury news already lowers a flagged player's chances; don't count the sell-off as well.
+        net[[p["status"] != "a" for p in players]] = 0.0
 
         saved = json.loads(LAST_SEASON.read_text())
         blank = [0.0] * len(saved["stats"])
@@ -241,7 +296,9 @@ class FplService:
             games=played[team],
             stats=stats,
             prior=prior,
-        )
+            owned=owned,
+            net=net,
+        ), match_xg
 
     # ------------------------------------------------------------------ views
     def player_view(self, s: Snapshot, i: int) -> dict[str, Any]:
@@ -260,6 +317,8 @@ class FplService:
             "price_progress": round(float(p.get("price_change_percent") or 0)), "price_week": p["cost_change_event"] / 10, "price_season": p["cost_change_start"] / 10,
             "net_transfers": p["transfers_in_event"] - p["transfers_out_event"],
             "penalties": p.get("penalties_order") == 1,
+            "xg90": round(float(s.rates["xg"][i]), 2), "xa90": round(float(s.rates["xa"][i]), 2),
+            "ban_risk": any(r["property"] == "suspension_risk" for r in p.get("scout_risks") or []),
             "buyable": bool(s.allowed[i]),
         }
 
@@ -267,7 +326,9 @@ class FplService:
         s = self.snapshot()
         show = [i for i in range(len(s.players)) if s.allowed[i]]
         players = sorted((self.player_view(s, i) for i in show), key=lambda p: -p["xp_total"])
-        return {"gameweeks": self.gameweeks(s), "players": players, "clubs": self.clubs(s), "updated_at": s.built_at.isoformat()}
+        return {"gameweeks": self.gameweeks(s), "players": players, "clubs": self.clubs(s), "updated_at": s.built_at.isoformat(),
+                "sources": {"odds": sum(1 for f in s.fixtures if f["event"] == s.gws[0] and (TEAM_NAMES.get(s.teams[f["team_h"]]["code"]), TEAM_NAMES.get(s.teams[f["team_a"]]["code"])) in s.model.odds),
+                            "matches": sum(1 for f in s.fixtures if f["event"] == s.gws[0]), "xg_through": s.gws[0] - 1}}
 
     @staticmethod
     def clubs(s: Snapshot, ahead: int = 8) -> list[dict[str, Any]]:
@@ -278,9 +339,9 @@ class FplService:
             if f["event"] not in gws:
                 continue
             for me, opp, home in ((f["team_h"], f["team_a"], True), (f["team_a"], f["team_h"], False)):
-                ctx = fixture_context(store.model, s.teams[me]["code"], s.teams[opp]["code"], home)
+                ctx = fixture_context(s.model, s.teams[me]["code"], s.teams[opp]["code"], home)
                 rows[me]["games"][f["event"] - gws[0]].append({"opp": s.teams[opp]["short_name"], "home": home, "goals_for": round(ctx["goals_for"], 2), "clean_sheet": round(ctx["clean_sheet"], 3)})
-        return [{**r, "first_gw": gws[0]} for r in rows.values()]
+        return [{**r, "first_gw": gws[0], "form": s.form.get(TEAM_NAMES.get(s.teams[t]["code"], ""))} for t, r in rows.items()]
 
     @staticmethod
     def gameweeks(s: Snapshot) -> list[dict[str, Any]]:
@@ -320,7 +381,7 @@ class FplService:
                 if f["event"] and f["event"] <= rounds and (f["finished"] or f["finished_provisional"]):
                     fixtures.setdefault(f["event"], []).extend([(codes[f["team_h"]], codes[f["team_a"]], True), (codes[f["team_a"]], codes[f["team_h"]], False)])
             starts = {g: pd.Timestamp(s.events[g]["deadline_time"]) for g in range(1, rounds + 1)}
-            result = evaluate(s.panel, fixtures, starts, store.played(store.df))
+            result = evaluate(s.panel, fixtures, starts, s.matches)
             self._accuracy = (rounds, result)
             return result
 

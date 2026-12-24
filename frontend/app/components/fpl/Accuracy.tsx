@@ -18,10 +18,17 @@ export default function Accuracy() {
     <div className="fpl-stack">
       <div className="glass card-pad">
         <h3>Would it have helped this season?</h3>
-        <p className="muted">Each gameweek from GW{data.weeks[0].gw} to GW{data.weeks[data.weeks.length - 1].gw} was re-projected using only earlier results, then compared with what happened. Injury news wasn&apos;t stored at the time, so the test does without it.</p>
+        <p className="muted">Each gameweek from GW{data.weeks[0].gw} to GW{data.weeks[data.weeks.length - 1].gw} was re-projected using only earlier results, then compared with what happened. Injury news, match odds and transfer trends weren&apos;t stored week by week, so this test does without them.</p>
         <div className="fpl-scroll"><table className="fpl-table"><thead><tr><th>Method</th><th className="n">Typical miss per player</th><th className="n">Best XI, points per week</th><th className="n">Top captain pick, points</th></tr></thead>
           <tbody>{NAMES.map(([k, l]) => <tr key={k} className={k === 'model' ? 'hl' : ''}><td>{l}</td><td className="n">{data.summary[k].mae.toFixed(2)}</td><td className="n">{data.summary[k].xi_points.toFixed(1)}</td><td className="n">{data.summary[k].captain_points.toFixed(1)}</td></tr>)}</tbody></table></div>
         <p className="footnote">Best XI ignores budget and leaves out the captain bonus. Captain points are before doubling. With {data.weeks.length} gameweeks, luck still plays a big part in the last two columns.</p>
+      </div>
+      <div className="glass card-pad">
+        <h3>Do its suggestions pay off?</h3>
+        <p className="muted">We replayed 228 squads over 2025/26 and 2026/27, followed the suggestions, and counted the points.</p>
+        <div className="fpl-scroll"><table className="fpl-table"><thead><tr><th>Decision</th><th className="n">Raw projection</th><th className="n">Really gained</th><th className="n">Paid off</th></tr></thead>
+          <tbody><tr><td>One transfer, over 5 gameweeks</td><td className="n">+5.6</td><td className="n total">+5.8</td><td className="n">66%</td></tr><tr><td>Two transfers, over 5 gameweeks</td><td className="n">+10.8</td><td className="n total">+7.9</td><td className="n">67%</td></tr><tr><td>Free Hit, for one gameweek</td><td className="n">+10.2</td><td className="n total">+6.0</td><td className="n">64%</td></tr></tbody></table></div>
+        <p className="footnote">Double moves and Free Hits looked better on paper than they turned out, so the app now scales them down. These were random squads, usually weaker than a real one, so expect smaller gains from a good team.</p>
       </div>
       <div className="glass card-pad">
         <h3>When it says 4 points, is it 4 points?</h3>

@@ -7,7 +7,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-from ..model import fit_model
+from . import teams
 from .projections import Panel, Params, project_gameweeks
 
 FORMATION = {1: (1, 1), 2: (3, 5), 3: (2, 5), 4: (1, 3)}
@@ -39,7 +39,10 @@ def _rank_corr(a: np.ndarray, b: np.ndarray) -> float:
 
 def evaluate(panel: Panel, fixtures: dict[int, list], starts: dict[int, pd.Timestamp], played: pd.DataFrame,
              first_gw: int = 4, params: Params = Params()) -> dict[str, Any]:
-    """Compare the model with two simple methods on players who featured in the last three gameweeks."""
+    """``played`` holds blended goals (see teams.blend). Odds, injury news and transfer trends are left out
+    because they were not recorded week by week.
+
+    Compare the model with two simple methods on players who featured in the last three gameweeks."""
     last = panel.games.shape[1]
     actual = panel.stats["points"]
     acc: dict[str, list] = {"model": [], "last5": [], "season_avg": []}
@@ -52,7 +55,7 @@ def evaluate(panel: Panel, fixtures: dict[int, list], starts: dict[int, pd.Times
         if gw not in starts or not fixtures.get(gw):
             continue
         hist = panel.before(gw)
-        model = fit_model(played[played["kickoff"] < starts[gw]], starts[gw])
+        model = teams.fit(played, starts[gw])
         proj, _ = project_gameweeks(hist, model, fixtures, [gw], params=params)
         pool = (hist.stats["minutes"][:, -3:].sum(1) > 0) & (panel.games[:, gw - 1] > 0)
         games = panel.games[:, gw - 1]

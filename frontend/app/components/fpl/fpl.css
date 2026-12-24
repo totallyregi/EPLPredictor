@@ -255,3 +255,10 @@
 .fpl .ghost:hover:not(:disabled) { border-color: var(--text); color: var(--text); }
 .ed-squad > p { margin-bottom: 0.6rem; }
 .more-moves { border-top: 1px solid var(--line); color: #c3cad9; font-size: 0.9rem; line-height: 1.5; margin-top: 1.1rem; padding-top: 0.9rem; }
+.fpl-title .fresh { font-size: 0.8rem; margin-top: 0.35rem; }
+.fpl-title .fresh .link { font-weight: 600; }
+.why { color: #c3cad9; font-size: 0.87rem; line-height: 1.5; margin: 0.15rem 0 0.2rem; padding-left: 1.05rem; }
+.why .risk { color: var(--draw); }
+.form { white-space: nowrap; }
+.form i { border-radius: 4px; color: #05070c; display: inline-block; font-size: 0.66rem; font-style: normal; font-weight: 800; height: 18px; line-height: 18px; margin-right: 3px; text-align: center; width: 18px; }
+.form .W { background: var(--home); } .form .D { background: #8a93a8; } .form .L { background: var(--danger); }

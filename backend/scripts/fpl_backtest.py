@@ -1,6 +1,6 @@
 """Walk-forward test of the FPL projections, plus the last-season file the live app uses.
 
-    python -m backend.scripts.fpl_backtest priors --season 2025-26   # rebuild last_season.json (once a year)
+    python -m backend.scripts.fpl_backtest priors --season 2025-26   # rebuild last-season player and match xG files (once a year)
     python -m backend.scripts.fpl_backtest score                     # score 2025/26 (tuning season)
     python -m backend.scripts.fpl_backtest tune                      # search settings on 2025/26 only
 
@@ -19,11 +19,13 @@ import numpy as np
 import pandas as pd
 
 from backend.app.data.storage import processed_file_path
+from backend.app.fpl import teams as strength
 from backend.app.fpl.evaluate import evaluate
-from backend.app.fpl.projections import STATS, Panel, Params
+from backend.app.fpl.projections import STATS, TEAM_NAMES, Panel, Params
 from backend.app.model import MatchStore
 
 SOURCE = "https://raw.githubusercontent.com/vaastav/Fantasy-Premier-League/master/data"
+MATCH_XG = Path(__file__).resolve().parents[1] / "app" / "fpl" / "match_xg.json"
 PRIORS = Path(__file__).resolve().parents[1] / "app" / "fpl" / "last_season.json"
 POS = {"GK": 1, "GKP": 1, "DEF": 2, "MID": 3, "FWD": 4}
 
@@ -50,6 +52,16 @@ def load_season(season: str, cache: Path | None = None) -> tuple[pd.DataFrame, p
 
 def season_totals(gw: pd.DataFrame) -> pd.DataFrame:
     return gw.groupby("code")[list(STATS)].sum().astype(float)
+
+
+def add_match_xg(gw: pd.DataFrame, season: int) -> None:
+    """Add a season's match xG (summed from players) to match_xg.json, keeping the two latest seasons."""
+    sides = gw.groupby(["fixture", "was_home"]).agg(xg=("xg", "sum"), team=("team_code", "first"), opp=("opp_code", "first")).reset_index()
+    home, away = sides[sides["was_home"]].set_index("fixture"), sides[~sides["was_home"]].set_index("fixture")
+    rows = [[season, TEAM_NAMES[h.team], TEAM_NAMES[h.opp], round(h.xg, 2), round(away.xg[h.Index], 2)] for h in home.itertuples() if h.Index in away.index]
+    kept = [[s, h, a, x, y] for (s, h, a), (x, y) in strength.past_xg().items() if season - 1 <= s != season]
+    MATCH_XG.write_text(json.dumps(kept + rows, separators=(",", ":")))
+    print(f"Wrote xG for {len(rows)} matches in {season}")
 
 
 def build_panel(gw: pd.DataFrame, prior: pd.DataFrame | None) -> tuple[Panel, dict[int, list[tuple[int, int, bool]]], dict[int, pd.Timestamp]]:
@@ -81,7 +93,7 @@ def tuning_data(cache: Path | None):
     df["kickoff"] = pd.to_datetime(df["kickoff"], utc=True)
     prior = season_totals(prev)
     # Defensive points did not exist in 2024/25, so leave them out of that prior's rate.
-    return (*build_panel(cur, prior), MatchStore.played(df))
+    return (*build_panel(cur, prior), strength.blend(MatchStore.played(df), strength.past_xg()))
 
 
 _DATA = None
@@ -103,7 +115,9 @@ def main() -> None:
     ap.add_argument("--cache", type=Path, default=None, help="folder of already-downloaded CSVs")
     args = ap.parse_args()
     if args.command == "priors":
-        totals = season_totals(load_season(args.season, args.cache)[0])
+        gw = load_season(args.season, args.cache)[0]
+        add_match_xg(gw, int(args.season[:4]))
+        totals = season_totals(gw)
         totals = totals[totals["minutes"] > 0]
         payload = {"season": args.season, "stats": list(STATS), "players": {str(c): [round(float(v), 2) for v in r] for c, r in zip(totals.index, totals.to_numpy())}}
         PRIORS.write_text(json.dumps(payload, separators=(",", ":")))

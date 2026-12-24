@@ -39,6 +39,7 @@ def plan_transfers(
     free: int,
     hit_price: float,
     free_value: float,
+    move_cost: float = 1e-3,
     per_pos: int = 6,
     seconds: float = PLAN_SECONDS,
     free_hit: dict[int, float] | None = None,
@@ -77,7 +78,8 @@ def plan_transfers(
         obj[at(0, g)] = -bench * v[:, g]
         obj[at(1, g)] = -(1 - bench) * v[:, g]
         obj[at(2, g)] = -v[:, g]
-        obj[at(3, g)] = 1e-3          # never churn players for nothing
+        obj[at(3, g)] = move_cost     # a move has to earn this much before it is worth the bother
+        obj[w0 + g] = 0.0
         obj[h0 + g] = hit_price * weight[g]
         # The Free Hit squad scores instead of this one, so take back this squad's bench credit too.
         obj[z0 + g] = float((bench * v[:, g])[mine].sum()) - weight[g] * free_hit.get(g, 0.0)
