@@ -36,7 +36,7 @@ export default function Planner({ advice, onPlayer }: { advice: Advice; onPlayer
           <tbody>
             {[...advice.options, ...advice.alternatives].map((o, i) => (
               <tr key={i} className={o.recommended && !rebuild ? 'hl' : ''}><td>{o.moves.length ? o.moves.map((m) => <div key={m.out}>{P[m.out].name} → {P[m.in].name}</div>) : 'No transfer'}{o.recommended && !rebuild && <small className="rec">Your plan this week</small>}</td>
-                <td className="n">{o.hit ? `−${o.hit}` : '0'}</td><td className="n">{signed(o.gain_next)}</td><td className="n">{signed(o.gain)}</td><td className="n total">{signed(o.net)}</td><td className="n">{o.transfers ? `${Math.round(o.confidence * 100)}%` : ""}</td><td className="n">{o.free_next}</td></tr>
+                <td className="n">{o.hit ? `−${o.hit}` : '0'}</td><td className="n">{signed(o.gain_next)}</td><td className="n">{signed(o.gain)}</td><td className="n total">{signed(o.net)}</td><td className="n">{o.transfers && o.confidence ? `${Math.round(o.confidence * 100)}%` : ""}</td><td className="n">{o.free_next}</td></tr>
             ))}
           </tbody></table></div>
         <p className="footnote">Gains are scaled to what similar suggestions delivered in past gameweeks. A move has to earn about {advice.rules.free_value + advice.rules.move_cost} points to beat saving the transfer, and a hit has to clear its 4 points by {advice.rules.hit_margin} more, because hits didn&apos;t pay off on average when we tested past seasons.</p>

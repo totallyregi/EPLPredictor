@@ -73,7 +73,7 @@ export default function Fpl() {
       <div className="fpl-title">
         <h1>FPL Predictor</h1>
         <p>{data ? <>Gameweek {data.gameweeks[0].gw} deadline: <b>{deadlineText(data.gameweeks[0].deadline)}</b>, your time</> : 'Projected points for every player, and what to do with your team.'}</p>
-        {data && <p className="fresh">Updated {new Date(data.updated_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} with FPL injury news, xG to GW{data.sources.xg_through}{data.sources.odds ? ` and match odds for ${data.sources.odds} of ${data.sources.matches} games` : ''}. <button type="button" className="link" disabled={busy} onClick={refresh}>Refresh</button></p>}
+        {data?.sources && <p className="fresh">Updated {new Date(data.updated_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} with FPL injury news, xG to GW{data.sources.xg_through}{data.sources.odds ? ` and match odds for ${data.sources.odds} of ${data.sources.matches} games` : ''}. <button type="button" className="link" disabled={busy} onClick={refresh}>Refresh</button></p>}
       </div>
       <nav className="fpl-nav" aria-label="FPL tools" ref={strip}>
         {GROUPS.map((g) => <a key={g.label} href={`#${g.views[0][0]}`} aria-current={g === group ? 'page' : undefined}>{g.label}</a>)}
