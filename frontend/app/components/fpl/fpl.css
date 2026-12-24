@@ -227,7 +227,7 @@
 .chip-edit > div { display: flex; flex-wrap: wrap; gap: 0 1.4rem; margin-top: 0.4rem; }
 .chip-edit > .row { gap: 0.75rem; }
 .chip-card.lost h4 span { color: #ff9b9b; }
-.fpl .row, .fpl .row:hover { background: none; border: 0; box-shadow: none; transform: none; }
+.fpl .row, .fpl .row:hover { background: none; overflow: visible; border: 0; box-shadow: none; transform: none; }
 
 .fpl-sub { display: flex; flex-wrap: wrap; gap: 0.4rem; margin: -0.3rem 0 1.1rem; }
 .fpl-sub a { border: 1px solid var(--line); border-radius: 999px; color: var(--muted); font-size: 0.84rem; font-weight: 600; padding: 0.45rem 0.95rem; text-decoration: none; }
