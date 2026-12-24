@@ -1,7 +1,7 @@
 'use client';
 
 import { ReactNode, useState } from 'react';
-import type { Advice, Option, Overview } from '../../lib/fpl';
+import type { Advice, Line, Option, Overview } from '../../lib/fpl';
 import { fixtureText, money, signed } from '../../lib/fpl';
 import { canSwap, fit, lineDiff, linePoints, setCaptain, setVice, swap } from '../../lib/lineup';
 import Chips, { CHIP_NAMES } from './Chips';
@@ -36,17 +36,20 @@ export default function MyTeam({ team, advice, overview, onPlayer }: { team: Tea
 
   const mine = fit(team.line ?? advice.base.lineup, ids, P, advice.lineup_now);
   const moving = rebuild || best.moves.length > 0;             // the suggested team includes players you don't have yet
-  const target = moving ? advice.lineup : advice.lineup_now;
-  const myPoints = linePoints(mine, P);
-  const gap = linePoints(target, P) - myPoints;
+  const mineView = view === 'mine';
+  // My team: the best use of the squad shown, with no transfers. Suggested: the best team after the recommended moves.
+  const target = mineView || !moving ? advice.lineup_now : advice.lineup;
+  const gap = linePoints(advice.lineup_now, P) - linePoints(mine, P);
+  const extra = linePoints(advice.lineup, P) - linePoints(advice.lineup_now, P);
   const diff = lineDiff(mine, target);
   const armband = P[target.captain].xp[0] - (P[mine.captain]?.xp[0] ?? 0);
   const captainDone = mine.captain === target.captain;
   const teamDone = !diff.start.length && !diff.order;
-  const mineView = view === 'mine';
   const line = mineView ? mine : target;
   const fresh = new Set(mineView ? advice.pending.map((m) => m.in) : [...target.starters, ...target.bench].filter((id) => !(id in sells)));
 
+  const bare = (l: Line): Line => ({ starters: l.starters, bench: l.bench, captain: l.captain, vice: l.vice });
+  const show = (v: 'mine' | 'best') => { setView(v); setSelected(null); setSwapping(false); };
   const change = (l: typeof mine) => { team.setLine(l); setSelected(null); setSwapping(false); };
   const tap = (id: number) => {
     if (!mineView) { onPlayer(id); return; }
@@ -76,8 +79,29 @@ export default function MyTeam({ team, advice, overview, onPlayer }: { team: Tea
   const chipStep = (
     <Step title={play ? `Play your ${play.label}` : planned.length ? `Keep your ${and(planned.map((c) => `${c.label} for GW${c.play_gw}`))}` : 'Don’t play a chip'}>
       <p>{play ? play.note : planned.length ? `No chip this week.${advice.chips_until ? ` Unused chips are lost after GW${advice.chips_until}.` : ''}` : 'No chip is worth playing this week.'}</p>
-      {rebuild && <p>See the squad to pick under <button type="button" className="link" onClick={() => setView('best')}>Suggested</button>.{play?.name === 'freehit' ? ' Your own squad returns next week.' : ''}</p>}
+      {rebuild && <p>Pick the squad shown.{play?.name === 'freehit' ? ' Your own squad returns next week.' : ''}</p>}
     </Step>
+  );
+  const captainStep = mineView ? (
+    <Step done={captainDone} title={captainDone ? `${name(target.captain)} is captain` : `Captain ${name(target.captain)}`}>
+      {captainDone ? <p>{(P[target.captain].xp[0] * 2).toFixed(1)} projected points against {fixtureText(P[target.captain].fixtures[0])}.</p> : (
+        <>
+          <p>Projects {(P[target.captain].xp[0] * 2).toFixed(1)} points against {fixtureText(P[target.captain].fixtures[0])}{armband >= 0.05 ? `, ${armband.toFixed(1)} more than ${name(mine.captain)}` : ''}.</p>
+          <button type="button" className="ghost" onClick={() => change(mine.starters.includes(target.captain) ? setCaptain(mine, target.captain) : bare(target))}>Set as my captain</button>
+        </>
+      )}
+    </Step>
+  ) : (
+    <Step title={`Captain ${name(target.captain)}`}><p>Projects {(P[target.captain].xp[0] * 2).toFixed(1)} points against {fixtureText(P[target.captain].fixtures[0])}. Vice-captain: {name(target.vice)}.</p></Step>
+  );
+  const teamStep = mineView ? (
+    <Step done={teamDone} title={diff.start.length ? `Start ${and(diff.start.map(name))}` : diff.order ? 'Reorder your bench' : 'Your starting team is right'}>
+      {diff.sit.length > 0 && <p>Bench {and(diff.sit.map(name))}.</p>}
+      {!teamDone && <p>Bench order: {target.bench.slice(1).map(name).join(', ')}.</p>}
+      {!teamDone && <button type="button" className="ghost" onClick={() => change(bare(target))}>Use the best line-up</button>}
+    </Step>
+  ) : (
+    <Step title="Start the team shown"><p>Bench order: {target.bench.slice(1).map(name).join(', ')}, with {name(target.bench[0])} as reserve keeper.</p></Step>
   );
 
   return (
@@ -94,8 +118,8 @@ export default function MyTeam({ team, advice, overview, onPlayer }: { team: Tea
       <div className="fpl-cols team-cols">
         <section className="glass card-pad">
           <div className="sub-head pitch-head">
-            <div><h3>{linePoints(line, P).toFixed(1)} projected points</h3><p className="muted small">{mineView ? (gap >= 0.05 ? `The suggested team projects ${gap.toFixed(1)} more` : 'This is the best line-up for your squad') : moving ? 'After the suggested moves' : 'Best line-up from your squad'}</p></div>
-            <div className="seg small-seg" role="group" aria-label="Team shown">{([['mine', 'My team'], ['best', 'Suggested']] as const).map(([v, l]) => <button key={v} type="button" aria-pressed={view === v} className={view === v ? 'on' : ''} onClick={() => { setView(v); setSelected(null); setSwapping(false); }}>{view === v && <span className="seg-pill" />}<span>{l}</span></button>)}</div>
+            <div><h3>{linePoints(line, P).toFixed(1)} projected points</h3><p className="muted small">{mineView ? (gap >= 0.05 ? `Your best line-up projects ${gap.toFixed(1)} more` : 'This is the best line-up for your squad') : rebuild ? `With your ${play?.label}` : moving ? `After the suggested transfers (${signed(extra)} this week)` : 'No transfers suggested, so this is your best line-up'}</p></div>
+            <div className="seg small-seg" role="group" aria-label="Team shown">{([['mine', 'My team'], ['best', 'Suggested']] as const).map(([v, l]) => <button key={v} type="button" aria-pressed={view === v} className={view === v ? 'on' : ''} onClick={() => show(v)}>{view === v && <span className="seg-pill" />}<span>{l}</span></button>)}</div>
           </div>
           {mineView && (
             <div className="pitch-tools">
@@ -125,24 +149,16 @@ export default function MyTeam({ team, advice, overview, onPlayer }: { team: Tea
 
         <div className="fpl-stack">
           <section className="glass card-pad">
-            <h3>To do before GW{gw}</h3>
+            <h3>{mineView ? 'Best use of your current team' : `Suggested moves for GW${gw}`}</h3>
+            <p className="done">{mineView ? 'Based on the squad shown, with no transfers.' : rebuild ? `Your ${play?.label} squad, and how to line it up.` : best.moves.length ? 'Transfers worth making, and the team to pick after them.' : 'No transfer this week, and the team to pick.'}</p>
             <ol className="plan">
-              {rebuild ? chipStep : transferStep}
-              <Step done={captainDone} title={captainDone ? `${name(target.captain)} is captain` : `Captain ${name(target.captain)}`}>
-                {captainDone ? <p>{(P[target.captain].xp[0] * 2).toFixed(1)} projected points against {fixtureText(P[target.captain].fixtures[0])}.</p> : (
-                  <>
-                    <p>Projects {(P[target.captain].xp[0] * 2).toFixed(1)} points against {fixtureText(P[target.captain].fixtures[0])}{armband >= 0.05 ? `, ${armband.toFixed(1)} more than ${name(mine.captain)}` : ''}.</p>
-                    {!moving && <button type="button" className="ghost" onClick={() => change(mine.starters.includes(target.captain) ? setCaptain(mine, target.captain) : { starters: target.starters, bench: target.bench, captain: target.captain, vice: target.vice })}>Set as my captain</button>}
-                  </>
-                )}
-              </Step>
-              <Step done={teamDone} title={diff.start.length ? `Start ${and(diff.start.map(name))}` : diff.order ? 'Reorder your bench' : 'Your starting team is right'}>
-                {diff.start.length > 0 && <p>Bench {and(diff.sit.filter((id) => target.bench.includes(id)).map(name)) || 'nobody extra'}{moving ? ', once the moves above are made' : ''}.</p>}
-                {!teamDone && <p>Bench order: {target.bench.slice(1).map(name).join(', ')}.</p>}
-                {!teamDone && !moving && <button type="button" className="ghost" onClick={() => change({ starters: target.starters, bench: target.bench, captain: target.captain, vice: target.vice })}>Use the suggested line-up</button>}
-              </Step>
+              {!mineView && !rebuild && transferStep}
+              {!mineView && rebuild && chipStep}
+              {captainStep}
+              {teamStep}
               {!rebuild && chipStep}
             </ol>
+            {mineView && <p className="more-moves">{rebuild ? <>This is a good week to play your <b>{play?.label}</b> instead.</> : best.moves.length > 0 ? <>Open to transfers? {best.moves.length === 1 ? 'One move gains' : `${best.moves.length} moves gain`} <b>{signed(best.net)}</b> points over {advice.gameweeks.length} gameweeks.</> : 'No transfer is worth making this week.'} <button type="button" className="link" onClick={() => show('best')}>{rebuild ? 'See the squad' : best.moves.length > 0 ? 'See suggested transfers' : 'See why'}</button></p>}
             <p className="footnote">Changes here are for planning only. Make them on the FPL website or app too.</p>
           </section>
           {advice.alerts.length > 0 && <section className="glass card-pad"><h3>Watch these players</h3><ul className="alerts">{advice.alerts.map((a, i) => <li key={i}><button type="button" className="link" onClick={() => onPlayer(a.id)}>{name(a.id)}</button> {a.text}</li>)}</ul></section>}

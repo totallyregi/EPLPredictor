@@ -254,3 +254,4 @@
 .fpl .ghost { border-color: rgba(255, 255, 255, 0.22); color: #d5dbe8; }
 .fpl .ghost:hover:not(:disabled) { border-color: var(--text); color: var(--text); }
 .ed-squad > p { margin-bottom: 0.6rem; }
+.more-moves { border-top: 1px solid var(--line); color: #c3cad9; font-size: 0.9rem; line-height: 1.5; margin-top: 1.1rem; padding-top: 0.9rem; }
