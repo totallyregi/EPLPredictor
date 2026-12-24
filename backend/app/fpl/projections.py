@@ -2,7 +2,7 @@
 
 Each scoring action is projected separately and summed. Team-level numbers (goals,
 clean sheets) come from the site's Dixon-Coles match model, so FPL projections and
-match predictions always agree. Player rates blend this season (recency weighted),
+match predictions share the same foundations. Player rates blend this season (recency weighted),
 last season, and what players of that position and price usually do.
 
 Everything here is pure numpy so the same code runs live and in the backtest.
@@ -11,11 +11,12 @@ Everything here is pure numpy so the same code runs live and in the backtest.
 from __future__ import annotations
 
 from dataclasses import dataclass, field, replace
+from typing import Any
 
 import numpy as np
 from scipy.stats import poisson
 
-from ..model import PROMOTED_PRIOR, FittedModel, score_matrix
+from ..model import PROMOTED_PRIOR, score_matrix
 
 GKP, DEF, MID, FWD = 1, 2, 3, 4
 STATS = ("minutes", "starts", "full", "goals", "assists", "xg", "xa", "saves", "bonus", "yellow", "red", "defcon_hit", "points")
@@ -48,6 +49,15 @@ class Params:
     fixture_power: float = 1.0        # how strongly fixtures move attacking returns
 
 
+# Will he start? Logistic weights fitted on 2025/26 and checked on 2026/27, where
+# they cut log-loss from 0.487 to 0.416. "net" is this week's transfers in minus out relative to owners:
+# managers react to press conferences and leaks before minutes change. Later weeks use a flatter version.
+START_FEATURES = ("prior", "mins1", "mins3", "starts1", "starts3", "season", "owned", "net", "price", "keeper", "keeper_starts1")
+START_NEXT = (-0.936, np.array([0.278, 2.708, 2.166, -1.248, -1.493, 1.229, 0.089, 5.617, -0.190, -0.369, 0.612]))
+START_LATER = (-0.569, np.array([0.250, 1.907, 1.214, -0.917, -1.332, 1.257, 0.069, 0.0, -0.230, -0.650, 0.961]))
+TYPICAL_OWNERSHIP = 0.02
+
+
 @dataclass
 class Panel:
     """Per-player, per-gameweek history. Arrays are [player, gameweek]."""
@@ -58,10 +68,12 @@ class Panel:
     games: np.ndarray                       # completed fixtures for the player's team
     stats: dict[str, np.ndarray]
     prior: dict[str, np.ndarray] = field(default_factory=dict)  # last-season totals per player
+    owned: np.ndarray | None = None         # share of managers owning each player
+    net: np.ndarray | None = None           # this week's net transfers relative to owners
 
     def before(self, gw: int) -> "Panel":
         """History available before gameweek ``gw`` (1-based)."""
-        return replace(self, games=self.games[:, : gw - 1], stats={k: v[:, : gw - 1] for k, v in self.stats.items()})
+        return replace(self, games=self.games[:, : gw - 1], stats={k: v[:, : gw - 1] for k, v in self.stats.items()}, owned=None, net=None)
 
 
 def _price_curve(rate: np.ndarray, weight: np.ndarray, price: np.ndarray, pos: np.ndarray) -> np.ndarray:
@@ -132,8 +144,14 @@ def player_rates(panel: Panel, params: Params = Params(), start_until: np.ndarra
     start_mins = (w * np.where(started, s["minutes"], 0)).sum(1)
     default_full = np.where(panel.pos == GKP, 0.99, np.where(panel.pos == DEF, 0.93, 0.87))
     default_mins = np.where(panel.pos == GKP, 90.0, np.where(panel.pos == DEF, 85.0, 78.0))
+    # With fewer than three gameweeks there is no recent pattern to read, so keep the simple estimate.
+    p_next = p_later = p_start
+    if rounds >= 3:
+        feats = start_features(panel, p_start, start_until)
+        p_next, p_later = start_probability(feats, START_NEXT), start_probability(feats, START_LATER)
     rates.update(
-        p_start=p_start,
+        p_start=p_next,
+        p_start_later=p_later,
         p_sub=p_sub,
         p_full=(full + 4 * default_full) / ((w * s["starts"]).sum(1) + 4),
         start_mins=np.minimum((start_mins + 4 * default_mins) / ((w * s["starts"]).sum(1) + 4), 90),
@@ -142,12 +160,33 @@ def player_rates(panel: Panel, params: Params = Params(), start_until: np.ndarra
     return rates
 
 
+def start_features(panel: Panel, prior_start: np.ndarray, start_until: np.ndarray) -> np.ndarray:
+    n, rounds = panel.games.shape
+    back = start_until[:, None] - 1 - np.arange(rounds)[None, :]
+
+    def recent(stat: str, weeks: int) -> np.ndarray:
+        m = (back >= 0) & (back < weeks)
+        return (panel.stats[stat] * m).sum(1) / np.maximum((panel.games * m).sum(1), 1)
+
+    p = np.clip(prior_start, 0.01, 0.99)
+    owned = np.full(n, TYPICAL_OWNERSHIP) if panel.owned is None else panel.owned
+    net = np.zeros(n) if panel.net is None else np.clip(panel.net, -1, 1)
+    keeper = (panel.pos == GKP) * 1.0
+    last = recent("starts", 1)
+    return np.column_stack([np.log(p / (1 - p)), recent("minutes", 1) / 90, recent("minutes", 3) / 90, last, recent("starts", 3), recent("starts", max(rounds, 1)),
+                            np.log(owned + 0.0005), net, panel.price / 10, keeper, keeper * last])
+
+
+def start_probability(features: np.ndarray, weights: tuple[float, np.ndarray]) -> np.ndarray:
+    return np.clip(1 / (1 + np.exp(-(weights[0] + features @ weights[1]))), 0.0, 0.97)
+
+
 def expected_steps(lam: np.ndarray, step: int) -> np.ndarray:
     """E[floor(X / step)] for X ~ Poisson(lam)."""
     return sum(poisson.sf(j * step - 1, lam) for j in range(1, 6))
 
 
-def fixture_context(model: FittedModel, team_code: int, opp_code: int, home: bool) -> dict[str, float]:
+def fixture_context(model: Any, team_code: int, opp_code: int, home: bool) -> dict[str, float]:
     """What the match model says about one side of a fixture."""
     team, opp = TEAM_NAMES.get(team_code, str(team_code)), TEAM_NAMES.get(opp_code, str(opp_code))
     lam_h, lam_a = model.expected_goals(team, opp) if home else model.expected_goals(opp, team)
@@ -167,10 +206,11 @@ def fixture_context(model: FittedModel, team_code: int, opp_code: int, home: boo
 COMPONENTS = ("appearance", "goals", "assists", "clean_sheet", "conceded", "saves", "defcon", "bonus", "cards")
 
 
-def project_fixture(rates: dict[str, np.ndarray], pos: np.ndarray, ctx: dict[str, np.ndarray], avail: np.ndarray, params: Params = Params()) -> dict[str, np.ndarray]:
+def project_fixture(rates: dict[str, np.ndarray], pos: np.ndarray, ctx: dict[str, np.ndarray], avail: np.ndarray, params: Params = Params(), later: bool = False) -> dict[str, np.ndarray]:
     """Expected points by component for one fixture per player. ``ctx`` holds per-player arrays."""
-    start = rates["p_start"] * avail
-    sub = (1 - rates["p_start"]) * rates["p_sub"] * avail
+    p_start = rates["p_start_later" if later else "p_start"]
+    start = p_start * avail
+    sub = (1 - p_start) * rates["p_sub"] * avail
     p60 = start * rates["p_full"]
     mins = start * rates["start_mins"] + sub * 20
     share = mins / 90
@@ -196,7 +236,7 @@ def project_fixture(rates: dict[str, np.ndarray], pos: np.ndarray, ctx: dict[str
 
 def project_gameweeks(
     panel: Panel,
-    model: FittedModel,
+    model: Any,
     fixtures: dict[int, list[tuple[int, int, bool]]],
     gws: list[int],
     availability: np.ndarray | None = None,
@@ -217,7 +257,7 @@ def project_gameweeks(
             if not len(idx):
                 continue
             ctx = {k: np.full(len(idx), v) for k, v in fixture_context(model, team, opp, home).items()}
-            res = project_fixture({k: v[idx] for k, v in rates.items()}, panel.pos[idx], ctx, avail[idx], params)
+            res = project_fixture({k: v[idx] for k, v in rates.items()}, panel.pos[idx], ctx, avail[idx], params, later=g > 0)
             for k in out:
                 if k == "start":
                     out[k][idx, g] = np.maximum(out[k][idx, g], res[k])

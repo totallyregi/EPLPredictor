@@ -31,6 +31,7 @@ export default function MyTeam({ team, advice, overview, onPlayer }: { team: Tea
   const play = advice.chips.find((c) => c.advice === 'play');
   const planned = advice.chips.filter((c) => c.advice === 'plan').sort((a, b) => (a.play_gw ?? 0) - (b.play_gw ?? 0));
   const next = advice.plan?.weeks.slice(1).find((w) => w.moves.length > 0);
+  const close = advice.options.find((o) => o.transfers === 1 && !o.recommended && !o.hit && o.net > 0);
   const chipSquad = advice.plan?.weeks[0].chip_squad;
   const rebuild = Boolean(chipSquad);                          // Wildcard or Free Hit this week
 
@@ -62,15 +63,16 @@ export default function MyTeam({ team, advice, overview, onPlayer }: { team: Tea
 
   const transferStep = (
     <Step title={best.transfers === 0 ? (advice.free_transfers ? 'Save your free transfer' : 'Make no more transfers') : `Make ${best.transfers === 1 ? 'this transfer' : `these ${best.transfers} transfers`}${best.hit ? ` for a −${best.hit} hit` : ''}`}>
-      {best.transfers === 0 ? <p>{next ? `You'll have ${next.free} in GW${next.gw} for ${and(next.moves.map((m) => `${name(m.out)} → ${name(m.in)}`))}, which gains more than any move now.` : advice.free_transfers ? `No move gains enough. You'll have ${best.free_next} next week.` : 'You have no free transfers left, and no move is worth a hit.'}</p> : (
+      {best.transfers === 0 ? <><p>{next ? `You'll have ${next.free} in GW${next.gw} for ${and(next.moves.map((m) => `${name(m.out)} → ${name(m.in)}`))}, which gains more than any move now.` : advice.free_transfers ? `No move gains enough to be worth using it. You'll have ${best.free_next} next week.` : 'You have no free transfers left, and no move is worth a hit.'}</p>
+        {close && <div className="move"><p>Closest call: <b>{name(close.moves[0].out)} → {name(close.moves[0].in)}</b>, about {signed(close.net)} points over {advice.gameweeks.length} gameweeks. That&apos;s within normal luck, so a saved transfer is worth more.</p><ul className="why">{(close.moves[0].reasons ?? []).map((x) => <li key={x}>{x}</li>)}</ul></div>}</> : (
         <>
           {best.moves.map((m) => (
             <div key={m.out} className="move">
               <div><button type="button" className="link" onClick={() => onPlayer(m.out)}>{name(m.out)}</button> <span aria-label="to">→</span> <button type="button" className="link in" onClick={() => onPlayer(m.in)}>{name(m.in)}</button> <small>{money(sells[m.out])} → {money(P[m.in].price)}</small></div>
-              <p>{m.reason}</p>
+              <ul className="why">{(m.reasons ?? []).map((x) => <li key={x}>{x}</li>)}{(m.cautions ?? []).map((x) => <li key={x} className="risk">Watch out: {x}</li>)}</ul>
             </div>
           ))}
-          <p>Gains your team <b>{signed(best.net)} points</b> over {advice.gameweeks.length} gameweeks{best.hit ? ', after the hit' : ''}, and leaves {money(best.bank)} in the bank.</p>
+          <p>Worth about <b>{signed(best.net)} points</b> to your team over {advice.gameweeks.length} gameweeks{best.hit ? ', after the hit' : ''}. {best.confidence ? `Past moves like this paid off about ${Math.round(best.confidence * 100)}% of the time.` : ''} Leaves {money(best.bank)} in the bank.</p>
           <button type="button" className="ghost" disabled={team.busy} onClick={() => team.addMoves(best.moves.map((m) => ({ out: m.out, in: m.in, sold: sells[m.out], paid: P[m.in].price })), best.bank)}>I&apos;ve made {best.transfers === 1 ? 'this' : 'these'} on FPL</button>
         </>
       )}

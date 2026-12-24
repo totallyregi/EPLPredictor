@@ -68,7 +68,7 @@ export function useTeam(gw: number | null) {
       else localStorage.removeItem(LINE_KEY);
     } catch { /* still works for this visit */ }
   };
-  const retry = () => { if (saved) run(saved); };
+  const retry = useCallback(() => { if (saved) run(saved); }, [saved, run]);
   return { saved, ready, advice, busy, error, change, forget, connect, retry, addMoves, line, setLine };
 }
 export type TeamState = ReturnType<typeof useTeam>;

@@ -13,12 +13,16 @@ import numpy as np
 from .client import FplError, client
 from .optimizer import DISCOUNT, best_squad, lineup, squad_points
 from .planner import PlanWeek, plan_transfers
+from .reasons import FREE_HIT_DELIVERED, FREE_HIT_RANGE, confidence, explain, realistic
 from .service import Snapshot, service
 from .team import MAX_FREE, Team, apply_edits, available_chips, load_team
 
 HIT_COST = 4
-HIT_MARGIN = 2.0          # a paid transfer must beat its cost by this much ("only when clearly worth it")
-FREE_VALUE = 1.5          # points a banked free transfer is worth later
+# Set from simulated seasons (2025/26 and 2026/27): points hits did not pay off on average, and asking about
+# 4.5 points of a move scored as well as moving at every chance, with fewer transfers.
+HIT_MARGIN = 4.0          # a paid transfer must beat its cost by this much ("only when clearly worth it")
+FREE_VALUE = 3.0          # points a banked free transfer is worth later
+MOVE_COST = 1.5           # and what any move must earn on top
 MAX_MOVES = 5
 RIVAL_TILT = 0.2          # mini-league mode moves a player's value by at most +/-10%
 MAX_RIVALS = 11
@@ -74,25 +78,7 @@ def rivals_view(s: Snapshot, team: Team, league_id: int, stance: str) -> tuple[d
 def _moves(s: Snapshot, before: np.ndarray, after: np.ndarray, start: int = 0) -> list[dict[str, Any]]:
     outs = sorted(set(before.tolist()) - set(after.tolist()), key=lambda i: (s.pos[i], s.xp[i].sum()))
     ins = sorted(set(after.tolist()) - set(before.tolist()), key=lambda i: (s.pos[i], s.xp[i].sum()))
-    return [{"out": s.players[o]["id"], "in": s.players[i]["id"], "gain": round(float(s.xp[i, start:].sum() - s.xp[o, start:].sum()), 1), "reason": _why(s, o, i, start)} for o, i in zip(outs, ins)]
-
-
-def _why(s: Snapshot, out: int, new: int, start: int = 0) -> str:
-    a, b = s.players[out], s.players[new]
-    bits = []
-    if a["status"] == "u":
-        bits.append(f"{a['web_name']} has left the club")
-    elif a["status"] in ("i", "s", "d") and a["news"]:
-        bits.append(f"{a['web_name']}: {a['news'][0].lower()}{a['news'][1:]}")
-    elif s.proj["start"][out, 0] < 0.5:
-        bits.append(f"{a['web_name']} is only {s.proj['start'][out, 0]:.0%} likely to start")
-    diff = s.xp[new, start:].sum() - s.xp[out, start:].sum()
-    span = len(s.gws) - start
-    if diff >= 0.5:
-        bits.append(f"{b['web_name']} projects {diff:.1f} more points {f'over {span} gameweeks' if span > 1 else 'that week'}")
-    else:
-        bits.append(f"{b['web_name']} frees up £{(a['now_cost'] - b['now_cost']) / 10:.1f}m for the rest of the plan" if a["now_cost"] > b["now_cost"] else f"{b['web_name']} fits the rest of the plan better")
-    return ". ".join(bits) + "."
+    return [{"out": s.players[o]["id"], "in": s.players[i]["id"], "gain": round(float(s.xp[i, start:].sum() - s.xp[o, start:].sum()), 1), **explain(s, o, i, start)} for o, i in zip(outs, ins)]
 
 
 def transfer_options(s: Snapshot, team: Team, tilt: np.ndarray, chips: ChipPlan) -> tuple[list[dict[str, Any]], list[dict[str, Any]], np.ndarray, list[PlanWeek] | None]:
@@ -115,12 +101,13 @@ def transfer_options(s: Snapshot, team: Team, tilt: np.ndarray, chips: ChipPlan)
         plain = squad_points(squad, s.xp, s.pos) - base_plain
         gain = float((weights * (squad_points(squad, value, s.pos) - base_value)).sum())
         banked = min(MAX_FREE, max(0, free - k) + 1)
+        expected = realistic(float(plain.sum()), k)
         new = set(squad.tolist()) - set(owned.tolist())
         gone = set(owned.tolist()) - set(squad.tolist())
         return {
-            "transfers": k, "moves": moves, "hit": hits * HIT_COST, "gain": round(float(plain.sum()), 1), "gain_next": round(float(plain[0]), 1),
-            "net": round(float(plain.sum()) - hits * HIT_COST, 1), "bank": round(team.bank + sum(sell[i] for i in gone) - sum(s.price[i] for i in new), 1),
-            "free_next": banked, "_score": gain - hits * (HIT_COST + HIT_MARGIN) + FREE_VALUE * banked, "_squad": squad,
+            "transfers": k, "moves": moves, "hit": hits * HIT_COST, "gain": round(expected, 1), "gain_next": round(realistic(float(plain[0]), k), 1),
+            "net": round(expected - hits * HIT_COST, 1), "confidence": round(confidence(expected - hits * HIT_COST, k), 2), "bank": round(team.bank + sum(sell[i] for i in gone) - sum(s.price[i] for i in new), 1),
+            "free_next": banked, "_score": gain - hits * (HIT_COST + HIT_MARGIN) + FREE_VALUE * banked - MOVE_COST * k, "_squad": squad,
         }
 
     options = [describe(owned)]
@@ -136,7 +123,7 @@ def transfer_options(s: Snapshot, team: Team, tilt: np.ndarray, chips: ChipPlan)
     best = max(options, key=lambda o: o["_score"])
 
     # The multi-week plan can also see "save now, double move next week", so it has the final say.
-    plan = plan_transfers(value, s.pos, s.team, s.price, sell, s.allowed, owned, team.bank, free, HIT_COST + HIT_MARGIN, FREE_VALUE,
+    plan = plan_transfers(value, s.pos, s.team, s.price, sell, s.allowed, owned, team.bank, free, HIT_COST + HIT_MARGIN, FREE_VALUE, MOVE_COST,
                           free_hit=chips.free_hit, wildcard=chips.wildcard, use_chips=chips.rebuilds)
     # A Free Hit or Wildcard this week replaces ordinary transfers, so there is nothing to match.
     if plan and not plan[0].chip:
@@ -173,11 +160,14 @@ def plan_view(s: Snapshot, team: Team, plan: list[PlanWeek], chips: ChipPlan, ro
     held = np.array([s.index[p] for p in team.squad])
     base = squad_points(held, s.xp, s.pos)
     weeks, net = [], 0.0
+    made = 0
     for g, w in enumerate(plan):
+        made += len(w.ins)
         playing = chips.free_hit_squads[g] if w.chip == "freehit" else w.squad
         chip = next((c for c in rows if c["play_gw"] == s.gws[g]), None)
         extra = chip["gain"] or 0.0 if chip and chip["name"] in ("3xc", "bboost") else 0.0
-        gain = float(squad_points(playing, s.xp[:, [g]], s.pos)[0]) + extra - float(base[g]) - HIT_COST * w.hits
+        scored = chips.free_hit[g] if w.chip == "freehit" else float(squad_points(playing, s.xp[:, [g]], s.pos)[0])
+        gain = realistic(scored - float(base[g]), 0 if w.chip == "freehit" else made) + extra - HIT_COST * w.hits
         net += gain
         x = lineup(playing, s.xp[:, g], s.pos)
         weeks.append({"gw": s.gws[g], "moves": _moves(s, held, w.squad, g), "free": w.free_before, "hit": w.hits * HIT_COST, "bank": w.bank,
@@ -208,6 +198,7 @@ def chip_plan(s: Snapshot, team: Team, budget: float) -> ChipPlan:
     window = [g for g, gw in enumerate(s.gws) if gw <= until]
     plan = ChipPlan(now, [c for c in team.chips if c["from"] > s.gws[0]], window, until <= s.gws[-1])
     names = {c["name"] for c in now}
+    held = np.array([s.index[p] for p in team.squad])
     if not plan.expiring:
         return plan
     if "freehit" in names:
@@ -217,7 +208,10 @@ def chip_plan(s: Snapshot, team: Team, budget: float) -> ChipPlan:
                 continue
             squad = best_squad(s.xp[:, [g]], s.pos, s.team, s.price, s.allowed, budget, bench_weight=0.02)
             if squad is not None:
-                plan.free_hit[g] = float(squad_points(squad, s.xp[:, [g]], s.pos)[0])
+                # Count a Free Hit at what past ones delivered, not at the flattering best-case total.
+                own = float(squad_points(held, s.xp[:, [g]], s.pos)[0])
+                best = float(squad_points(squad, s.xp[:, [g]], s.pos)[0])
+                plan.free_hit[g] = own + FREE_HIT_DELIVERED * max(0.0, best - own)
                 plan.free_hit_squads[g] = squad
     if "wildcard" in names:
         plan.wildcard = tuple(window)
@@ -265,10 +259,7 @@ def chip_advice(s: Snapshot, chips: ChipPlan, plan: list[PlanWeek] | None, squad
             g = chosen[name]
             gain = gains.get(name, {}).get(g)
             row.update(advice="play" if g == 0 else "plan", play_gw=s.gws[g], gain=None if gain is None else round(max(0.0, gain), 1))
-            worth = "" if gain is None else f", worth about {max(0.0, gain):.0f} points"
-            row["note"] = f"Use it in GW{s.gws[g]}{worth}. It's lost after GW{c['until']}."
-            if gain is not None and gain < 3 and g > 0:
-                row["note"] += " The gain is small, so use it sooner if injuries hit your team."
+            row["note"] = _use_note(s, name, g, gain, c["until"])
         elif chips.expiring:
             row.update(advice="lost", note=f"There aren't enough gameweeks left to use this before it's lost after GW{c['until']}. Only one chip can be played each week, and the others are worth more.")
         else:
@@ -284,6 +275,25 @@ def chip_advice(s: Snapshot, chips: ChipPlan, plan: list[PlanWeek] | None, squad
     for c in chips.upcoming:
         out.append({**c, "set": "next", "weeks": [], "advice": "later", "play_gw": None, "gain": None, "note": f"Available from GW{c['from']} to GW{c['until']}."})
     return out
+
+
+def _use_note(s: Snapshot, name: str, g: int, gain: float | None, until: int) -> str:
+    gw = s.gws[g]
+    lost = f"It's lost after GW{until}."
+    if gain is None:
+        return f"Use it in GW{gw}. {lost}"
+    worth = max(0.0, gain)
+    if name != "freehit":
+        return f"Use it in GW{gw}, worth about {worth:.0f} points. {lost}"
+    games = {t: len(s.fixture_view.get((t, gw), [])) for t in s.teams}
+    blanks, doubles = sum(n == 0 for n in games.values()), sum(n > 1 for n in games.values())
+    if blanks or doubles:
+        why = f"{blanks} clubs have no match" if blanks else f"{doubles} clubs play twice"
+        return f"Use it in GW{gw}, when {why}. Worth about {worth:.0f} points on average. {lost}"
+    low, high = FREE_HIT_RANGE
+    return (f"A Free Hit pays off most when your players have no match, and there's no week like that before it's lost after GW{until}. "
+            f"So the average gain is small, about {worth:.0f} points in GW{gw}, though past ones ranged from {low} to +{high}. "
+            f"Use it sooner if several of your players are ruled out.")
 
 
 def _wait_for(s: Snapshot, name: str, gains: dict[str, dict[int, float]], window: list[int], until: int) -> dict[str, Any]:
@@ -366,7 +376,7 @@ def advise(entry_id: int, made: list[dict[str, Any]], bank: float | None, free: 
         "plan": outlook, "options": options, "alternatives": alternatives, "recommended": chosen["transfers"],
         "lineup_now": before_view, "lineup": after_view, "chips": rows, "chips_until": s.gws[chips.window[-1]] if chips.expiring else None, "chips_detected": detected, "alerts": alerts, "league": league,
         "players": {str(s.players[i]["id"]): service.player_view(s, i) for i in ids},
-        "rules": {"hit_margin": HIT_MARGIN, "free_value": FREE_VALUE},
+        "rules": {"hit_margin": HIT_MARGIN, "free_value": FREE_VALUE, "move_cost": MOVE_COST},
     }
 
 

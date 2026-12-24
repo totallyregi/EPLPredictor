@@ -5,13 +5,16 @@ from datetime import datetime, timezone
 
 import numpy as np
 
+from backend.app.fpl.odds import implied_goals, parse
 from backend.app.fpl.optimizer import DISCOUNT, SQUAD, best_squad, lineup, squad_points
 from backend.app.fpl.planner import plan_transfers
 from backend.app.fpl.projections import expected_steps
+from backend.app.fpl.reasons import confidence, realistic
 from backend.app.fpl.service import availability, return_date
 from types import SimpleNamespace
 
 from backend.app.fpl.client import FplError
+from backend.app.model import score_matrix
 from backend.app.fpl.team import apply_edits, free_transfers, picked_lineup, selling_price
 
 NOW = datetime(2026, 12, 23, tzinfo=timezone.utc)
@@ -83,6 +86,34 @@ class Availability(unittest.TestCase):
         p = {"status": "s", "chance_of_playing_next_round": 0, "news": "Suspended until 30 Dec"}
         kicks = [datetime(2026, 12, 26, tzinfo=timezone.utc), datetime(2026, 12, 30, tzinfo=timezone.utc)]
         self.assertEqual(availability(p, kicks, NOW), [0.0, 1.0])
+
+    def test_ban_risk_costs_one_match_and_ends_after_gw19(self):
+        p = {"status": "a", "chance_of_playing_next_round": None, "news": "", "yellow_cards": 4, "minutes": 1350, "scout_risks": [{"property": "suspension_risk"}]}
+        got = availability(p, [NOW] * 5, NOW, [17, 18, 19, 20, 21])
+        self.assertEqual((got[0], got[4]), (1.0, 1.0))
+        self.assertTrue(0.6 < got[1] < got[2] < got[3] < 1)
+
+
+class Odds(unittest.TestCase):
+    def test_favourite_and_total_goals_are_recovered(self):
+        m = score_matrix(2.1, 0.9)
+        i, j = np.indices(m.shape)
+        margin = 1.05
+        prices = [1 / (margin * p) for p in (np.tril(m, -1).sum(), np.trace(m), np.triu(m, 1).sum(), m[(i + j) > 2].sum(), m[(i + j) < 3].sum())]
+        h, a = implied_goals(*prices)
+        self.assertAlmostEqual(h, 2.1, places=1)
+        self.assertAlmostEqual(a, 0.9, places=1)
+
+    def test_bad_rows_are_skipped(self):
+        self.assertEqual(parse("Div,HomeTeam,AwayTeam,AvgH\nE0,Arsenal,Chelsea,\nE1,Derby,Stoke,2"), {})
+
+
+class Trust(unittest.TestCase):
+    def test_bigger_plans_are_discounted_more(self):
+        self.assertEqual(realistic(5, 1), 5)
+        self.assertLess(realistic(10, 2), 10)
+        self.assertGreater(confidence(6, 1), confidence(6, 2))
+        self.assertAlmostEqual(confidence(0, 1), 0.5)
 
 
 class Optimiser(unittest.TestCase):

@@ -89,7 +89,7 @@ class FittedModel:
         return max(0.15, self.mu_home * ha * ad), max(0.15, self.mu_away * aa * hd)
 
 
-def fit_model(played: pd.DataFrame, as_of: pd.Timestamp) -> FittedModel:
+def fit_model(played: pd.DataFrame, as_of: pd.Timestamp, prior_strength: float = PRIOR_STRENGTH) -> FittedModel:
     """Weighted attack/defence ratings with opponent adjustment and Bayesian shrinkage."""
     age_days = (as_of - played["kickoff"]).dt.total_seconds() / 86400
     w = np.power(0.5, age_days.clip(lower=0) / HALF_LIFE_DAYS).to_numpy()
@@ -122,12 +122,12 @@ def fit_model(played: pd.DataFrame, as_of: pd.Timestamp) -> FittedModel:
         # Attack: goals scored vs. goals expected from opponent defence.
         g_for = np.bincount(hi, w * hg, len(teams)) + np.bincount(ai, w * ag, len(teams))
         e_for = np.bincount(hi, w * mu_home * dfn[ai], len(teams)) + np.bincount(ai, w * mu_away * dfn[hi], len(teams))
-        att = (g_for + PRIOR_STRENGTH * prior_att) / (e_for + PRIOR_STRENGTH)
+        att = (g_for + prior_strength * prior_att) / (e_for + prior_strength)
         att /= np.exp(np.mean(np.log(att)))
         # Defence: goals conceded vs. goals expected from opponent attack.
         g_ag = np.bincount(hi, w * ag, len(teams)) + np.bincount(ai, w * hg, len(teams))
         e_ag = np.bincount(hi, w * mu_away * att[ai], len(teams)) + np.bincount(ai, w * mu_home * att[hi], len(teams))
-        dfn = (g_ag + PRIOR_STRENGTH * prior_def) / (e_ag + PRIOR_STRENGTH)
+        dfn = (g_ag + prior_strength * prior_def) / (e_ag + prior_strength)
         dfn /= np.exp(np.mean(np.log(dfn)))
 
     return FittedModel(
